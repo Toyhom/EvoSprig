@@ -13,7 +13,7 @@ export function DefaultModel({api,lang,doc,onChange}:{api:Api;lang:Lang;doc:Docu
  return <label className="default-model">{lang==='zh'?'应用默认模型':'Application default model'}<select aria-label="Application default model" value={binding} onChange={e=>{const connection=catalog.find(item=>item.name===e.target.value);if(connection)onChange({...doc.spec.models,main:{binding:connection.name,requires:doc.spec.models.main?.requires??connection.capabilities}});}}>
   {!catalog.some(item=>item.name===binding)&&<option value={binding}>{binding||(lang==='zh'?'先添加模型连接':'Add a model connection')}</option>}
   {catalog.map(item=><option key={item.name} value={item.name}>{item.name} · {item.model}</option>)}
- </select><small>{lang==='zh'?'各节点默认使用 main，需要时单独覆盖。':'Nodes use main by default; override individual roles when needed.'}</small></label>;
+ </select></label>;
 }
 export function ModelsPanel({api,lang}:{api:Api;lang:Lang}){
  const [catalog,setCatalog]=useState<Catalog>({editable:false,services:[],models:[]});const [form,setForm]=useState<Connection>(empty);const [message,setMessage]=useState('');const [busy,setBusy]=useState(false);
