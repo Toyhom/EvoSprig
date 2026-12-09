@@ -6,7 +6,7 @@ import {
   Wrench, Cpu, UserCheck, Menu, X, RotateCw, Bot, ScanLine, Globe, Terminal, Mail, Film,
   ShieldCheck, GitMerge, Maximize2, Minimize2, Network, Briefcase, GraduationCap, PenLine,
   Calendar, BookOpen, Headphones, Compass, Receipt, Clock, Sparkles, Sun, Moon, PanelLeft,
-  CheckCircle2,
+  CheckCircle2, ChevronDown,
 } from 'lucide-react';
 import { childGraphs, nodeSize, type Group } from './canvas';
 import type { Lang, NodeKind, NodeSpec } from './types';
@@ -17,7 +17,7 @@ export type IconName =
   | 'tool' | 'model' | 'human' | 'menu' | 'close' | 'refresh' | 'robot' | 'scan' | 'globe'
   | 'terminal' | 'mail' | 'film' | 'check' | 'merge' | 'expand' | 'collapse' | 'network'
   | 'briefcase' | 'graduate' | 'pen' | 'calendar' | 'book' | 'headset' | 'compass' | 'receipt'
-  | 'clock' | 'spark' | 'sun' | 'moon' | 'panelLeft' | 'checkCircle';
+  | 'clock' | 'spark' | 'sun' | 'moon' | 'panelLeft' | 'checkCircle' | 'chevronDown';
 
 const ICONS: Record<IconName, typeof LayoutGrid> = {
   image: ImageIcon,
@@ -68,6 +68,7 @@ const ICONS: Record<IconName, typeof LayoutGrid> = {
   moon: Moon,
   panelLeft: PanelLeft,
   checkCircle: CheckCircle2,
+  chevronDown: ChevronDown,
 };
 
 export function Icon({ name, size = 15 }: { name: IconName; size?: number }) {
@@ -159,7 +160,7 @@ export function WorkflowNode({ id, data, selected }: NodeProps<WorkflowFlowNode>
 
   return (
     <div style={nodeSize(config)} className={`workflow-node kind-${config.type}${vertical ? ' vertical-node' : ''}${selected ? ' is-selected' : ''}`}>
-      <NodeToolbar isVisible={Boolean(selected && (data.onQuickDebug || (canImprove && data.onQuickImprove)))} position={Position.Top} offset={10} className="node-context-bar">
+      <NodeToolbar isVisible={Boolean(selected && (data.onQuickDebug || (canImprove && data.onQuickImprove)))} position={Position.Top} align="end" offset={6} className="node-context-bar">
         {data.onQuickDebug && (
           <button
             type="button"

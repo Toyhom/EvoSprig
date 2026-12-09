@@ -1,4 +1,5 @@
 import {test,expect, type Page} from '@playwright/test';
+import { openView } from './studio-nav';
 
 async function ready(page:Page){await page.goto('/');await page.locator('.project[title="hello"]').click();await expect(page.locator('.editor')).toHaveAttribute('aria-busy','false');}
 
@@ -27,7 +28,7 @@ test('sidebar actions visibly respond and all main views stay within the viewpor
  const normal=await action.evaluate(el=>getComputedStyle(el).backgroundColor);await action.hover();await expect.poll(()=>action.evaluate(el=>getComputedStyle(el).backgroundColor)).not.toBe(normal);
  await action.click();await expect(page.getByText('Start Studio with --profile deployment.yaml to edit connections.',{exact:true})).toBeVisible();await action.click();
  for(const view of ['Canvas','Spec','Python','Resources','History','Knowledge','Memory','Improve','Versions']){
-   await page.locator('.tabs').getByRole('button',{name:view,exact:true}).click();
+   await openView(page, view);
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight)).toBeTruthy();
  }
  await page.setViewportSize({width:1000,height:720});await page.locator('.tabs').getByRole('button',{name:'Canvas',exact:true}).click();
@@ -41,7 +42,7 @@ test('memory and knowledge have independent navigation, data and node controls',
  const id='memory-separation-'+Date.now();
  const spec={id,spec_version:'0.3',input_schema:{type:'object'},output_schema:{},models:{main:{binding:'main',requires:['text']}},tools:{},resources:{},graph:{entry:'assistant',nodes:{assistant:{type:'agent',model:'main',instructions:'Help.',inputs:{query:{value:'preferences'}},output_schema:{type:'object'},tools:[]}},edges:[],output:{text:{ref:'nodes.assistant.output.text'}}}};
  expect((await request.post('/api/projects',{data:{spec}})).status()).toBe(201);
- await page.goto('/');await page.locator(`.project[title="${id}"]`).click();await page.locator('.tabs').getByRole('button',{name:'Memory',exact:true}).click();
+ await page.goto('/');await page.locator(`.project[title="${id}"]`).click();await openView(page,'Memory');
  await expect(page.getByRole('heading',{name:'Agent memory',exact:true})).toBeVisible();await expect(page.getByLabel('Upload knowledge files')).toHaveCount(0);
  await page.getByLabel('Memory content').fill('Prefer diagrams.');await page.getByRole('button',{name:'Save memory',exact:true}).click();await expect(page.locator('.record')).toContainText('Prefer diagrams.');
  await page.locator('.tabs').getByRole('button',{name:'Knowledge',exact:true}).click();await expect(page.getByLabel('Memory content')).toHaveCount(0);await expect(page.getByRole('heading',{name:'Knowledge library',exact:true})).toBeVisible();

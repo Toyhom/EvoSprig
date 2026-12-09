@@ -21,10 +21,20 @@ import './workbench.css';
 import { orderedNodes, starter, nodeTemplate, initialInput, type Document, type NodeSpec, type NodeKind, type Spec, type Run } from './types';
 import { arrange, canvasView, childGraphs, cleanGroups, graphAt, graphEdges, layoutKey, leaves, pathKey, withGraph, type CanvasState, type FlowNode } from './canvas';
 import { useDraftGuard } from './draft-guard';
-import { Icon, FitWorkflowView, nodeTypes } from './studio-ui';
+import { Icon, FitWorkflowView, nodeTypes, type IconName } from './studio-ui';
+import { OutputMediaStage } from './media-preview';
 import { ResourcesPanel, MemoryPanel, RunsPanel, RunDetails, ImprovePanel, VersionsPanel } from './panels';
 
 type Tab = 'canvas'|'spec'|'code'|'resources'|'runs'|'memory'|'knowledge'|'improve'|'versions';
+const PRIMARY_TABS = ['canvas', 'improve', 'runs', 'knowledge'] as const;
+const SECONDARY_TABS = ['resources', 'memory', 'versions', 'spec', 'code'] as const;
+const SECONDARY_ICONS: Record<(typeof SECONDARY_TABS)[number], IconName> = {
+  resources: 'layers',
+  memory: 'database',
+  versions: 'checkCircle',
+  spec: 'file',
+  code: 'code',
+};
 
 
 
@@ -76,6 +86,21 @@ function App() {
   const [nodes, setNodes] = useState<FlowNode[]>([]); const [edges, setEdges] = useState<Edge[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('canvas');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const [inspectorTab, setInspectorTab] = useState<'settings' | 'output'>('settings');
+  const [latestRun, setLatestRun] = useState<Run | null>(null);
+  const [loadingLatestRun, setLoadingLatestRun] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setMoreOpen(false); };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => { document.removeEventListener('mousedown', onPointerDown); window.removeEventListener('keydown', onKeyDown); };
+  }, [moreOpen]);
   const [newNodeName,setNewNodeName]=useState('');
   const [workflowSettings,setWorkflowSettings]=useState(false);
   const [nodeKind,setNodeKind]=useState<NodeKind>('model'); const [selectedEdge,setSelectedEdge]=useState<string|null>(null);
@@ -253,6 +278,7 @@ function App() {
     setEdges(items => addEdge({...connection,type:'smoothstep',data:conditional?{when:connection.sourceHandle!=='false'}:{},label:conditional?String(connection.sourceHandle!=='false'):undefined},items));setDirty(true);
   };
   const chooseTab = async (next: typeof tab) => {
+    setMoreOpen(false);
     if (!doc || busy || !commitNodeDraft()) return;
     if (tab === 'spec' && next !== 'spec') {
       try {
@@ -318,7 +344,7 @@ function App() {
     setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setNewNodeName('');setSelected(id);setNodeText(JSON.stringify(config,null,2));setNodeDraftDirty(false);setWorkflowSettings(false);setCanvasFit(n=>n+1);
     mutate();
   };
-  const select = (node: FlowNode) => { setWorkspaceLayout(p=>({...p,inspectorVisible:true})); setWorkflowSettings(false); if (node.id === selected || !commitNodeDraft()) return; setDebugSource(undefined);setSelectedEdge(null);setSelected(node.id); setNodeText(JSON.stringify(node.data.config, null, 2)); };
+  const select = (node: FlowNode) => { setWorkspaceLayout(p=>({...p,inspectorVisible:true})); setInspectorTab('settings'); setWorkflowSettings(false); if (node.id === selected || !commitNodeDraft()) return; setDebugSource(undefined);setSelectedEdge(null);setSelected(node.id); setNodeText(JSON.stringify(node.data.config, null, 2)); };
   const applyNode = (config: NodeSpec) => { setNodes(items => items.map(item => item.id === selected ? { ...item,
     data: { label: `${item.id} · ${config.type}`, config } } : item)); setNodeText(JSON.stringify(config, null, 2)); setNodeDraftDirty(false); mutate(); };
   const active = nodes.find(node => node.id === selected);
@@ -354,7 +380,7 @@ function App() {
       const node=graphAt(doc.spec,target.path).nodes[target.name];
       if(!node)throw new Error(lang==='zh'?'当前项目中已没有这个节点。':'This node is no longer in the current project.');
       loadGraph(doc.spec,target.path,currentLayout());setSelected(target.name);setNodeText(JSON.stringify(node,null,2));
-      setDebugSource(target);setDebugOpen(true);setCanvasFocus(false);setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setTab('canvas');
+      setDebugSource(target);setDebugOpen(true);setCanvasFocus(false);setInspectorTab('settings');setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setTab('canvas');
     }catch(e){error(e);}
   };
   const exportProject = async (versionId?:string) => {
@@ -370,6 +396,21 @@ function App() {
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) { error(e); } finally { setBusy(false); }
   };
+
+  useEffect(() => { setLatestRun(null); }, [doc?.id]);
+  useEffect(() => {
+    if (inspectorTab !== 'output' || !doc || result) return;
+    let activeFetch = true;
+    setLoadingLatestRun(true);
+    api(`/projects/${doc.id}/runs`)
+      .then(r => r.json())
+      .then((items: Run[]) => { if (activeFetch) setLatestRun(Array.isArray(items) && items.length ? items[0] : null); })
+      .catch(() => { if (activeFetch) setLatestRun(null); })
+      .finally(() => { if (activeFetch) setLoadingLatestRun(false); });
+    return () => { activeFetch = false; };
+  }, [inspectorTab, doc?.id, result, api]);
+  const previewRun = result ?? latestRun;
+  const isSecondaryTab = (SECONDARY_TABS as readonly string[]).includes(tab);
 
   return <div style={sizing.style} className={`app${!workspaceLayout.sidebarVisible?' sidebar-collapsed':''}${!workspaceLayout.inspectorVisible?' inspector-collapsed':''}${!workspaceLayout.resultsVisible?' results-collapsed':''}${sidebarOpen?' sidebar-open':''}${canvasFocus&&tab==='canvas'?' canvas-focus':''}`}>
     <button className="sidebar-scrim" tabIndex={-1} aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}/>
@@ -395,9 +436,19 @@ function App() {
     <ResizeHandle className="sidebar-resizer" label={lang==='zh'?'调整项目栏宽度':'Resize project sidebar'} controls="project-navigation" value={sizing.sidebar} min={200} max={sizing.sidebarMax} onChange={sidebar=>setWorkspaceLayout(p=>({...p,sidebar}))} onReset={()=>setWorkspaceLayout(p=>({...p,sidebar:240}))}/>
     <main inert={sidebarOpen}><header className="app-header"><div className="project-heading"><button ref={menuRef} className="mobile-menu icon-button" aria-controls="project-navigation" aria-expanded={sidebarOpen} aria-label={lang==='zh'?'打开项目导航':'Open project navigation'} onClick={()=>setSidebarOpen(true)}><Icon name="menu"/></button><button className="desktop-sidebar-toggle icon-button" aria-label={lang==='zh'?'切换项目栏':'Toggle project sidebar'} title={lang==='zh'?'切换项目栏':'Toggle project sidebar'} onClick={()=>setWorkspaceLayout(p=>({...p,sidebarVisible:!p.sidebarVisible}))}><Icon name="panelLeft" size={15}/></button><h1 title={doc?.id}>{doc?.id ?? 'EvoSprig'}</h1>{doc&&<span className="revision">r{doc.revision}</span>}{doc&&<span className={`save-state${dirty || nodeDraftDirty?' is-dirty':''}`}>{dirty || nodeDraftDirty?(lang==='zh'?'未保存':'Unsaved'):(lang==='zh'?'已保存':'Saved')}</span>}</div>
       {doc&&<nav className="tabs" aria-label={lang==='zh'?'项目视图':'Project views'}>
-        {(['canvas','improve','runs','knowledge'] as const).map(key => <button key={key} disabled={busy} aria-current={tab===key?'page':undefined} className={tab === key ? 'selected' : ''} onClick={() => chooseTab(key)}>{t[key]}</button>)}
-        <span className="tab-sep" aria-hidden="true"/>
-        {(['resources','memory','versions','spec','code'] as const).map(key => <button key={key} disabled={busy} aria-current={tab===key?'page':undefined} className={`secondary-tab${tab === key ? ' selected' : ''}`} onClick={() => chooseTab(key)}>{t[key]}</button>)}
+        {PRIMARY_TABS.map(key => <button key={key} disabled={busy} aria-current={tab===key?'page':undefined} className={tab === key ? 'selected' : ''} onClick={() => chooseTab(key)}>{t[key]}</button>)}
+        <div ref={moreMenuRef} className="more-views-wrap">
+          <button type="button" disabled={busy} className={`more-views-trigger${isSecondaryTab ? ' selected' : ''}`} aria-haspopup="menu" aria-expanded={moreOpen} aria-label={lang==='zh'?'更多视图':'More views'} onClick={() => setMoreOpen(v => !v)}>
+            <span>{isSecondaryTab ? t[tab] : (lang === 'zh' ? '更多' : 'More')}</span>
+            <Icon name="chevronDown" size={13}/>
+          </button>
+          {moreOpen && <div className="more-views-menu" role="menu" aria-label={lang==='zh'?'开发者视图':'Developer views'}>
+            {SECONDARY_TABS.map(key => <button key={key} type="button" role="menuitem" disabled={busy} aria-current={tab===key?'page':undefined} className={tab === key ? 'selected' : ''} onClick={() => chooseTab(key)}>
+              <Icon name={SECONDARY_ICONS[key]} size={13}/>
+              <span>{t[key]}</span>
+            </button>)}
+          </div>}
+        </div>
       </nav>}
       <div className="actions">{doc&&Object.values(doc.spec.tools).some(tool=>tool.plugin==='film.recipe'||tool.plugin.endsWith('.recipe'))&&<button className="render-graph-launch" disabled={dirty||nodeDraftDirty||!!runId} onClick={()=>setRenderGraphOpen(true)}>{lang==='zh'?'打开渲染工作流':'Open render workflow'}</button>}<LayoutMenu lang={lang} layout={workspaceLayout} onChange={setWorkspaceLayout} onReset={sizing.reset}/><button className="theme-toggle icon-button" aria-label={lang==='zh'?'切换深浅色主题':'Toggle theme'} title={lang==='zh'?'切换深浅色主题':'Toggle theme'} onClick={()=>setTheme(current=>current==='dark'?'light':'dark')}><Icon name={theme==='dark'?'sun':'moon'} size={15}/></button><button className="reload-button icon-button" aria-label={t.reload} title={t.reload} onClick={() => replaceProject(async () => { if (doc) await api(`/projects/${doc.id}`).then(r => r.json()).then(load).catch(error); })} disabled={!doc || !!runId || busy}><Icon name="refresh"/></button>
         <button onClick={save} disabled={!doc || busy || !!runId}>{t.save}</button><span className="action-separator"/><select aria-label="Export target" value={exportTarget} onChange={e=>setExportTarget(e.target.value)}><option value="python">Python</option><option value="http">HTTP service</option><option value="container">Container</option>{doc&&Object.values(doc.spec.tools).some(tool=>tool.plugin.startsWith('comfy.node.'))&&<option value="comfy">ComfyUI JSON</option>}</select><button className="export-button" aria-label={(exportTarget==='python'?t.export:(lang==='zh'?'导出 ':'Export ')+exportTarget)+' ↗'} onClick={()=>exportProject()} disabled={!doc || dirty || nodeDraftDirty || busy}><Icon name="download"/>{lang==='zh'?'导出':'Export'}</button></div></header>
@@ -414,19 +465,36 @@ function App() {
         :<div className="editor" inert={busy} aria-busy={busy}>
           <section className="workspace">
             {tab === 'canvas' ? <>
-              <ReactFlow onlyRenderVisibleElements colorMode={theme} proOptions={{ hideAttribution: true }} key={`${doc.id}:${doc.revision}:${pathKey(graphPath)}`} nodes={displayNodes} nodeTypes={nodeTypes} edgeTypes={edgeTypes} elevateNodesOnSelect={false} multiSelectionKeyCode="Shift" edges={displayEdges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_, node) => {if(node.type==='groupCard'){if(commitNodeDraft())setSelected(null);}else {const actual=nodes.find(n=>n.id===node.id);if(actual)select(actual);}}} onEdgeClick={(_,edge)=>{if (!commitNodeDraft()) return; setWorkspaceLayout(p=>({...p,inspectorVisible:true})); setSelectedEdge(edge.id);setSelected(null);}} fitView fitViewOptions={{ padding: 0.22, maxZoom: 1 }} minZoom={0.08} maxZoom={2} deleteKeyCode="Delete"><FitWorkflowView revision={String(canvasFit)+String(canvasFocus)+groups.map(g=>g.id+g.collapsed).join()}/><Background color="var(--canvas-dot)" gap={22} size={1.2}/><Controls showInteractive={false}/><MiniMap style={{width:112,height:68}} nodeColor="var(--border-strong)" maskColor="var(--minimap-mask)"/></ReactFlow>
+              <ReactFlow onlyRenderVisibleElements colorMode={theme} proOptions={{ hideAttribution: true }} key={`${doc.id}:${doc.revision}:${pathKey(graphPath)}`} nodes={displayNodes} nodeTypes={nodeTypes} edgeTypes={edgeTypes} elevateNodesOnSelect={false} multiSelectionKeyCode="Shift" edges={displayEdges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onNodeClick={(_, node) => {if(node.type==='groupCard'){if(commitNodeDraft())setSelected(null);}else {const actual=nodes.find(n=>n.id===node.id);if(actual)select(actual);}}} onEdgeClick={(_,edge)=>{if (!commitNodeDraft()) return; setInspectorTab('settings'); setWorkspaceLayout(p=>({...p,inspectorVisible:true})); setSelectedEdge(edge.id);setSelected(null);}} fitView fitViewOptions={{ padding: 0.22, maxZoom: 1 }} minZoom={0.08} maxZoom={2} deleteKeyCode="Delete"><FitWorkflowView revision={String(canvasFit)+String(canvasFocus)+groups.map(g=>g.id+g.collapsed).join()}/><Background color="var(--canvas-dot)" gap={22} size={1.2}/><Controls showInteractive={false}/><MiniMap style={{width:112,height:68}} nodeColor="var(--border-strong)" maskColor="var(--minimap-mask)"/></ReactFlow>
               <div className="canvas-hud-top">
                 <div className="canvas-hud-left">
                   <div className="canvas-breadcrumb"><button disabled={busy} onClick={()=>navigate([])}>{lang==='zh'?'工作流':'Workflow'}</button>{graphPath.map((part,i)=>part==='body'||part==='branches'||graphPath[i+1]==='branches'?null:<button key={i} disabled={busy} onClick={()=>navigate(graphPath.slice(0,i+(graphPath[i+1]==='body'?2:1)))}><Icon name="arrow" size={12}/>{part}</button>)}</div>
                   <div className="canvas-summary">{nodes.length} {lang==='zh'?'节点':'nodes'} · {edges.length} {lang==='zh'?'连接':'edges'}</div>
                 </div>
-                <div className="canvas-view-actions"><button className="canvas-icon-action" title={lang==='zh'?'工作流设置':'Workflow settings'} aria-label="Workflow settings" aria-pressed={workflowSettings} onClick={()=>{if(commitNodeDraft()){setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setWorkflowSettings(v=>!v);setSelected(null);}}}><Icon name="settings" size={13}/><span>{lang==='zh'?'工作流设置':'Workflow settings'}</span></button><button className="canvas-icon-action" title={lang==='zh'?'专注画布':'Focus canvas'} aria-label={lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')} aria-pressed={canvasFocus} onClick={()=>setCanvasFocus(value=>!value)}><Icon name={canvasFocus?"collapse":"expand"} size={13}/><span>{lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')}</span></button></div>
+                <div className="canvas-view-actions"><button className="canvas-icon-action" title={lang==='zh'?'工作流设置':'Workflow settings'} aria-label="Workflow settings" aria-pressed={workflowSettings} onClick={()=>{if(commitNodeDraft()){setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setInspectorTab('settings');setWorkflowSettings(v=>!v);setSelected(null);}}}><Icon name="settings" size={13}/><span>{lang==='zh'?'工作流设置':'Workflow settings'}</span></button><button className="canvas-icon-action" title={lang==='zh'?'专注画布':'Focus canvas'} aria-label={lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')} aria-pressed={canvasFocus} onClick={()=>setCanvasFocus(value=>!value)}><Icon name={canvasFocus?"collapse":"expand"} size={13}/><span>{lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')}</span></button></div>
               </div>
-              <div className="canvas-tools"><div className="canvas-actions"><div className="canvas-tool-group create-node-group"><input aria-label="New node name" placeholder={lang==='zh'?'节点名':'Node name'} value={newNodeName} onChange={e=>setNewNodeName(e.target.value)}/><select aria-label="New node type" value={nodeKind} onChange={e=>setNodeKind(e.target.value as NodeKind)}>{(['model','agent','tool','transform','condition','join','loop','parallel','map','human','code'] as const).map(kind=><option key={kind} value={kind}>{lang==='zh'?({model:'模型',agent:'智能体',tool:'工具',transform:'数据映射',condition:'条件',join:'汇合',loop:'循环',parallel:'并行',map:'逐项处理',human:'人工',code:'代码'}[kind]):kind}</option>)}</select><button className="primary" disabled={busy||!!runId} onClick={addNode}><Icon name="plus" size={13}/>{nodeKind==='model'?t.add:(lang==='zh'?'添加节点':'Add node')}</button></div><span className="dock-sep" aria-hidden="true"/><div className="canvas-tool-group selection-tool-group"><button aria-label={lang==='zh'?'调试所选':'Debug selection'} title={lang==='zh'?'调试所选':'Debug selection'} disabled={busy||!!runId||dirty||nodeDraftDirty||!debugNodes.length} onClick={()=>{setCanvasFocus(false);setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setDebugOpen(true);}}><Icon name="play" size={13}/><span>{lang==='zh'?'调试所选':'Debug selection'}</span></button><button aria-label={lang==='zh'?'分组':'Group'} title={lang==='zh'?'分组':'Group'} onClick={groupSelected} disabled={!nodes.some(n=>n.selected)&&!groupSelection.length}><Icon name="layers" size={13}/><span>{lang==='zh'?'分组':'Group'}</span></button><button aria-label={t.layout} title={t.layout} disabled={busy} onClick={async()=>{setBusy(true);try{const layout=await arrange(nodes,edges,groups);setNodes(items=>items.map(item=>({...item,position:layout.find(n=>n.id===item.id)?.position??item.position})));setCanvasFit(n=>n+1);mutate();}catch(e){error(e);}finally{setBusy(false);}}}><Icon name="grid" size={13}/><span>{t.layout}</span></button></div></div></div></>
+              <div className="canvas-tools"><div className="canvas-actions"><div className="canvas-tool-group create-node-group"><input aria-label="New node name" placeholder={lang==='zh'?'节点名':'Node name'} value={newNodeName} onChange={e=>setNewNodeName(e.target.value)}/><select aria-label="New node type" value={nodeKind} onChange={e=>setNodeKind(e.target.value as NodeKind)}>{(['model','agent','tool','transform','condition','join','loop','parallel','map','human','code'] as const).map(kind=><option key={kind} value={kind}>{lang==='zh'?({model:'模型',agent:'智能体',tool:'工具',transform:'数据映射',condition:'条件',join:'汇合',loop:'循环',parallel:'并行',map:'逐项处理',human:'人工',code:'代码'}[kind]):kind}</option>)}</select><button className="primary" disabled={busy||!!runId} onClick={addNode}><Icon name="plus" size={13}/>{nodeKind==='model'?t.add:(lang==='zh'?'添加节点':'Add node')}</button></div><span className="dock-sep" aria-hidden="true"/><div className="canvas-tool-group selection-tool-group"><button aria-label={lang==='zh'?'调试所选':'Debug selection'} title={lang==='zh'?'调试所选':'Debug selection'} disabled={busy||!!runId||dirty||nodeDraftDirty||!debugNodes.length} onClick={()=>{setCanvasFocus(false);setInspectorTab('settings');setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setDebugOpen(true);}}><Icon name="play" size={13}/><span>{lang==='zh'?'调试所选':'Debug selection'}</span></button><button aria-label={lang==='zh'?'分组':'Group'} title={lang==='zh'?'分组':'Group'} onClick={groupSelected} disabled={!nodes.some(n=>n.selected)&&!groupSelection.length}><Icon name="layers" size={13}/><span>{lang==='zh'?'分组':'Group'}</span></button><button aria-label={t.layout} title={t.layout} disabled={busy} onClick={async()=>{setBusy(true);try{const layout=await arrange(nodes,edges,groups);setNodes(items=>items.map(item=>({...item,position:layout.find(n=>n.id===item.id)?.position??item.position})));setCanvasFit(n=>n+1);mutate();}catch(e){error(e);}finally{setBusy(false);}}}><Icon name="grid" size={13}/><span>{t.layout}</span></button></div></div></div></>
               : tab === 'spec' ? <textarea className="source-editor" aria-label="AgentSpec JSON" value={specText} onChange={e => { setSpecText(e.target.value); mutate(); }} spellCheck={false}/>
                 : <pre className="source-editor code-view">{dirty ? `${t.runHint}\n\n` : ''}{code}</pre>}
           </section>
-          <ResizeHandle className="inspector-resizer" label={lang==='zh'?'调整节点设置宽度':'Resize node inspector'} controls="node-inspector" value={sizing.inspector} min={280} max={sizing.inspectorMax} reverse onChange={inspector=>setWorkspaceLayout(p=>({...p,inspector}))} onReset={()=>setWorkspaceLayout(p=>({...p,inspector:370}))}/><aside className="inspector" id="node-inspector" aria-label={t.node}><div className="inspector-design">{workflowSettings&&<WorkflowFields key={`${doc.id}:${pathKey(graphPath)}`} spec={currentSpec()} graph={graphAt(currentSpec(),graphPath)} lang={lang} onChange={spec=>{setDoc({...doc,spec});mutate();}} onGraph={graph=>{setDoc({...doc,spec:withGraph(currentSpec(),graphPath,graph)});mutate();}}/>}{debugOpen&&debugNodes.length>0&&<DebugPanel key={`${doc.id}:${doc.revision}:${pathKey(graphPath)}:${debugNodes.join()}:${debugSource?.runId??''}:${debugSource?.source_prefix??''}`} doc={doc} nodes={debugNodes} path={graphPath} api={api} lang={lang} initialInput={(()=>{try{return JSON.parse(input);}catch{return {};}})()} sourceRunId={result?.run_id} initialSource={debugSource} mock={mock} allowWrites={allowWrites} disabled={dirty||nodeDraftDirty||!!runId} onStart={id=>{setWorkspaceLayout(p=>({...p,resultsVisible:true}));setResult(null);watchRun(id);}} onClose={()=>setDebugOpen(false)}/>}<div className="inspector-heading"><Icon name="settings"/><span>{t.node}</span><button className="icon-button" aria-label={lang==='zh'?'收起节点设置':'Hide node inspector'} onClick={()=>setWorkspaceLayout(p=>({...p,inspectorVisible:false}))}><Icon name="close" size={14}/></button></div>
+          <ResizeHandle className="inspector-resizer" label={lang==='zh'?'调整节点设置宽度':'Resize node inspector'} controls="node-inspector" value={sizing.inspector} min={280} max={sizing.inspectorMax} reverse onChange={inspector=>setWorkspaceLayout(p=>({...p,inspector}))} onReset={()=>setWorkspaceLayout(p=>({...p,inspector:370}))}/><aside className="inspector" id="node-inspector" aria-label={t.node}><div className="inspector-design"><div className="inspector-heading"><div className="inspector-mode-tabs" role="tablist" aria-label={lang==='zh'?'右侧面板':'Inspector panels'}><button type="button" role="tab" aria-selected={inspectorTab==='settings'} className={inspectorTab==='settings'?'active':''} onClick={()=>setInspectorTab('settings')}><Icon name="settings" size={13}/><span>{t.node}</span></button><button type="button" role="tab" aria-selected={inspectorTab==='output'} className={inspectorTab==='output'?'active':''} onClick={()=>setInspectorTab('output')}><Icon name="film" size={13}/><span>{lang==='zh'?'输出预览':'Output'}</span>{previewRun&&<i className="tab-live-dot" aria-hidden="true"/>}</button></div><button className="icon-button" aria-label={lang==='zh'?'收起节点设置':'Hide node inspector'} onClick={()=>setWorkspaceLayout(p=>({...p,inspectorVisible:false}))}><Icon name="close" size={14}/></button></div>
+            {inspectorTab === 'output' ? <div className="inspector-output">
+              {loadingLatestRun && !previewRun ? <p className="hint">{lang==='zh'?'正在加载最新输出…':'Loading latest output…'}</p>
+              : !previewRun ? <div className="inspector-empty"><span className="empty-symbol"><Icon name="film" size={20}/></span><strong>{lang==='zh'?'暂无运行输出':'No output yet'}</strong><p>{lang==='zh'?'运行工作流后，在此直接预览视频、分镜画面与结构化结果。':'Run the workflow to preview video, frames and structured output here.'}</p><button type="button" className="primary" disabled={busy || dirty || nodeDraftDirty || !!runId} onClick={()=>run()}><Icon name="play" size={13}/>{t.run}</button></div>
+              : <>
+                <div className="output-stage-header">
+                  <span className={`status-badge status-${previewRun.status}`}>{previewRun.status}</span>
+                  <span className="output-run-id">{previewRun.run_id.slice(0, 12)}</span>
+                  <button type="button" className="output-rerun" disabled={busy || dirty || nodeDraftDirty || !!runId} onClick={()=>run()}><Icon name="play" size={12}/>{t.run}</button>
+                </div>
+                <OutputMediaStage value={{ output: previewRun.output, events: previewRun.events, waiting: previewRun.waiting }} lang={lang}/>
+                {previewRun.output != null && <div className="output-summary-card">
+                  <div className="output-summary-head"><span>{lang==='zh'?'结构化输出':'Structured output'}</span></div>
+                  <pre className="json-block">{typeof previewRun.output === 'string' ? previewRun.output : JSON.stringify(previewRun.output, null, 2)}</pre>
+                </div>}
+              </>}
+            </div> : <>
+            {workflowSettings&&<WorkflowFields key={`${doc.id}:${pathKey(graphPath)}`} spec={currentSpec()} graph={graphAt(currentSpec(),graphPath)} lang={lang} onChange={spec=>{setDoc({...doc,spec});mutate();}} onGraph={graph=>{setDoc({...doc,spec:withGraph(currentSpec(),graphPath,graph)});mutate();}}/>}{debugOpen&&debugNodes.length>0&&<DebugPanel key={`${doc.id}:${doc.revision}:${pathKey(graphPath)}:${debugNodes.join()}:${debugSource?.runId??''}:${debugSource?.source_prefix??''}`} doc={doc} nodes={debugNodes} path={graphPath} api={api} lang={lang} initialInput={(()=>{try{return JSON.parse(input);}catch{return {};}})()} sourceRunId={result?.run_id} initialSource={debugSource} mock={mock} allowWrites={allowWrites} disabled={dirty||nodeDraftDirty||!!runId} onStart={id=>{setWorkspaceLayout(p=>({...p,resultsVisible:true}));setResult(null);watchRun(id);}} onClose={()=>setDebugOpen(false)}/>}
             {groupSelection.length===1&&groups.filter(g=>g.id===groupSelection[0]).map(group=><div className="group-settings" key={group.id}><label>{lang==='zh'?'分组名称':'Group name'}<input aria-label="Group name" value={group.label} maxLength={80} onChange={e=>setGroups(groups.map(g=>g.id===group.id?{...g,label:e.target.value}:g))}/></label><button onClick={()=>setGroups(groups.map(g=>g.id===group.id?{...g,collapsed:!g.collapsed}:g))}>{group.collapsed?(lang==='zh'?'展开分组':'Expand group'):(lang==='zh'?'折叠分组':'Collapse group')}</button><label>{lang==='zh'?'分组布局':'Group layout'}<select aria-label="Group layout" value={group.direction??'DOWN'} onChange={e=>setGroups(groups.map(g=>g.id===group.id?{...g,direction:e.target.value as 'RIGHT'|'DOWN'}:g))}><option value="DOWN">{lang==='zh'?'纵向':'Vertical'}</option><option value="RIGHT">{lang==='zh'?'横向':'Horizontal'}</option></select></label><button onClick={()=>ungroup(group.id)}>{lang==='zh'?'取消分组':'Ungroup'}</button></div>)}
             {selectedEdge&&<label>{lang==='zh'?'分支条件':'Branch condition'}<select aria-label="Edge condition" value={typeof edges.find(edge=>edge.id===selectedEdge)?.data?.when==='boolean'?String(edges.find(edge=>edge.id===selectedEdge)?.data?.when):'always'} onChange={e=>{const value=e.target.value;setEdges(items=>items.map(edge=>edge.id===selectedEdge?{...edge,data:{when:value==='always'?undefined:value==='true'},label:value==='always'?undefined:value}:edge));mutate();}}><option value="always">{lang==='zh'?'始终执行':'Always'}</option><option value="true">true</option><option value="false">false</option></select></label>}
             {active ? <><h3>{active.id}<span className="pill">{active.data.config.type}</span></h3>
@@ -435,6 +503,7 @@ function App() {
               <NodeFields key={`${doc.id}:${pathKey(graphPath)}:${active.id}`} node={active.data.config} doc={doc} graph={graphAt(currentSpec(false),graphPath)} lang={lang} onChange={applyNode}/>{active.data.config.type==='code'&&<label>{lang==='zh'?'JSON 值上限（字符）':'JSON value limit (characters)'}<input type="number" aria-label="Code JSON value limit" min={1024} max={8388608} placeholder="1048576" value={active.data.config.code_max_value_chars??''} onChange={e=>applyNode({...active.data.config,code_max_value_chars:e.target.value?Number(e.target.value):null})}/></label>}
               <details className="advanced-node"><summary>{lang==='zh'?'高级：完整节点':'Advanced: full node'}</summary><label>{t.nodeJson}<textarea className="node-json" aria-label={t.nodeJson} value={nodeText} onChange={e => { setNodeText(e.target.value); setNodeDraftDirty(true); }}/></label>
               <button onClick={() => { try { applyNode(parseNodeDraft()); } catch (e) { error(e); } }}>{t.apply}</button></details></> : <div className="inspector-empty"><span className="empty-symbol"><Icon name="settings" size={21}/></span><strong>{lang==='zh'?'选择一个节点':'Select a node'}</strong><p>{lang==='zh'?'点击画布中的节点，查看和编辑参数。':'Click a node on the canvas to edit its properties.'}</p></div>}
+            </>}
             </div>
           </aside>
         </div>}</div>

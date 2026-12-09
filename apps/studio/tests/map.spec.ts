@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openView } from './studio-nav';
 
 test('map can be created, saved, reloaded and executed from Studio', async ({ page, request }) => {
   await page.goto('/');
@@ -8,7 +9,7 @@ test('map can be created, saved, reloaded and executed from Studio', async ({ pa
   await expect(page.locator('h1')).toHaveText(id);
   await page.getByLabel('New node type').selectOption('map');
   await page.getByRole('button', { name: 'Add node', exact: true }).click();
-  await page.getByRole('button', { name: 'Spec', exact: true }).click();
+  await openView(page, 'Spec');
   const editor = page.getByLabel('AgentSpec JSON');
   const spec = JSON.parse(await editor.inputValue());
   expect(spec.spec_version).toBe('0.3');

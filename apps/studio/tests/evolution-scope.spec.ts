@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
 
 test('configure a node prompt, proposer, goal and budget across screen sizes',async({page,request},info)=>{
  const id='scoped-support-'+Date.now().toString(36);
@@ -7,7 +8,8 @@ test('configure a node prompt, proposer, goal and budget across screen sizes',as
  expect((await request.post('/api/projects',{data:{spec,resources:{shared:'Answer customer questions using the supplied policy.'}}})).status()).toBe(201);
  expect((await request.post(`/api/projects/${id}/suites/from-inputs`,{data:{name:'support-requests',inputs:[{question:'refund'},{question:'delivery'},{question:'warranty'},{question:'invoice'},{question:'exchange'},{question:'account'}]}})).status()).toBe(201);
  await page.goto('/');await page.locator(`.project[title="${id}"]`).click();
- await page.getByRole('button',{name:'Improve',exact:true}).click();
+ await openView(page,'Improve');
+ await openImproveConfig(page);
  await page.getByLabel('Evolution target node').selectOption('/graph/nodes/reply');
  await page.getByLabel('Evolution target module').selectOption('prompt');
  await expect(page.locator('.resource-choices')).toContainText('shared');
@@ -34,6 +36,7 @@ test('configure a node prompt, proposer, goal and budget across screen sizes',as
  await expect(page.locator('.history-list')).toContainText('completed',{timeout:30000});
  await expect(page.getByText('Target score reached',{exact:true})).toBeVisible();
  // Guided harness search requires no JSON editing and stays inside this node.
+ await openImproveConfig(page);
  await page.getByLabel('Evolution target module').selectOption('harness');
  await page.getByLabel('Evolution parameter minimum').fill('2');
  await page.getByLabel('Evolution parameter maximum').fill('6');
