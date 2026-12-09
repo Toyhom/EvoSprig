@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openView } from './studio-nav';
 
 test('build from an empty canvas with a tool library and input fields, then export',async({page,request})=>{
  await page.goto('/');
@@ -6,7 +7,7 @@ test('build from an empty canvas with a tool library and input fields, then expo
  await page.getByRole('button',{name:'＋ New project'}).click();const id=(await(await creation).json()).id;
  await page.locator('.react-flow__node[data-id="assistant"]').click();await page.keyboard.press('Delete');
  await expect(page.locator('.react-flow__node')).toHaveCount(0);
- await page.getByRole('button',{name:'Resources',exact:true}).click();
+ await openView(page,'Resources');
  await page.getByLabel('Import resource library').setInputFiles({name:'library.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({format:'evosprig.library.v1',resources:{calculate:{path:'code/calculate.py',role:'code',content:'def run(inputs):\n    return {"answer": inputs["number"] * 2}\n'}},tools:{python:{plugin:'code.python',version:'1'}}}))});
  await expect(page.getByLabel('Resource calculate')).toContainText('number');
  await page.getByRole('button',{name:'Canvas',exact:true}).click();

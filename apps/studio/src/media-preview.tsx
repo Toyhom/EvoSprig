@@ -1,42 +1,51 @@
 import { useMemo, useState } from 'react';
 import type { Lang } from './types';
 
-type Asset = { uri: string; kind: 'image' | 'video'; label: string; poster?:string };
+export type MediaAsset = { uri: string; kind: 'image' | 'video'; label: string; poster?: string };
 
-function safeImage(uri:unknown):uri is string {
-  if(typeof uri!=='string')return false;
-  if(uri.length<2*1024*1024&&/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(uri))return true;
-  try{const url=new URL(uri);return !url.username&&!url.password&&(url.protocol==='https:'||(url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)));}catch{return false;}
+function safeUrl(uri: unknown, allowDataImage: boolean): uri is string {
+  if (typeof uri !== 'string' || !uri) return false;
+  if (allowDataImage && uri.length < 2 * 1024 * 1024 && /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(uri)) {
+    return true;
+  }
+  if (uri.startsWith('/api/') && !uri.includes('..') && !uri.startsWith('//')) return true;
+  try {
+    const url = new URL(uri);
+    return !url.username && !url.password && (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)));
+  } catch {
+    return false;
+  }
 }
 
-function mediaAssets(value: unknown): Asset[] {
-  const assets: Asset[] = [];
+export function mediaAssets(value: unknown): MediaAsset[] {
+  const assets: MediaAsset[] = [];
   const seen = new Set<string>();
   let visited = 0;
-  function visit(item: unknown, path: string[], depth: number, poster?:unknown) {
+  function visit(item: unknown, path: string[], depth: number, poster?: unknown) {
     if (++visited > 1200 || depth > 16 || assets.length >= 12 || !item || typeof item !== 'object') return;
     const entry = item as Record<string, unknown>;
     const kind = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(String(entry.media_type)) ? 'image'
       : ['video/mp4', 'video/webm'].includes(String(entry.media_type)) ? 'video' : null;
     if (kind && typeof entry.uri === 'string' && !seen.has(entry.uri)) {
-      let safe = false;
-      try {
-        const url = new URL(entry.uri);
-        safe = !url.username && !url.password && (url.protocol === 'https:' ||
-          (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)));
-        if (kind === 'image' && entry.uri.length < 2 * 1024 * 1024)
-          safe ||= /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(entry.uri);
-      } catch { /* An asset must have an absolute media URL. */ }
-      if (safe) {
+      if (safeUrl(entry.uri, kind === 'image')) {
         seen.add(entry.uri);
-        assets.push({ uri: entry.uri, kind, label: path.join(' / ') || 'Media', ...(kind==='video'&&safeImage(poster)?{poster}:{}) });
+        const explicitPoster = entry.poster ?? poster;
+        const caption = typeof entry.label === 'string' && entry.label.trim()
+          ? entry.label.trim()
+          : (path.join(' / ') || 'Media');
+        assets.push({
+          uri: entry.uri,
+          kind,
+          label: caption,
+          ...(kind === 'video' && safeUrl(explicitPoster, true) ? { poster: explicitPoster } : {}),
+        });
       }
       return;
     }
     for (const [name, child] of Object.entries(item)) {
       if (visited >= 1200 || assets.length >= 12) break;
-      const frame=name==='tail'?entry.last_frame:entry.frame??entry.first_frame;
-      const preview=frame&&typeof frame==='object'?(frame as Record<string,unknown>).uri:undefined;
+      const frame = name === 'tail' ? entry.last_frame : entry.frame ?? entry.first_frame;
+      const preview = frame && typeof frame === 'object' ? (frame as Record<string, unknown>).uri : undefined;
       visit(child, [...path, name], depth + 1, preview);
     }
   }
@@ -61,4 +70,63 @@ export function MediaPreview({ value, lang }: { value: unknown; lang: Lang }) {
       </a></figcaption>
     </figure>)}</div>}
   </section>;
+}
+
+export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }) {
+  const assets = useMemo(() => mediaAssets(value), [value]);
+  const ordered = useMemo(() => {
+    const videos = assets.filter(a => a.kind === 'video');
+    const images = assets.filter(a => a.kind === 'image');
+    return [...videos, ...images];
+  }, [assets]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  if (!ordered.length) return null;
+  const safeIndex = selectedIndex < ordered.length ? selectedIndex : 0;
+  const current = ordered[safeIndex];
+
+  return (
+    <div className="output-media-stage">
+      <div className="media-stage">
+        {current.kind === 'video' ? (
+          <video
+            key={current.uri}
+            src={current.uri}
+            poster={current.poster}
+            controls
+            preload="metadata"
+            playsInline
+          />
+        ) : (
+          <img key={current.uri} src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
+        )}
+      </div>
+      <div className="media-stage-meta">
+        <span className="media-stage-label" title={current.label}>{current.label}</span>
+        <a href={current.uri} target="_blank" rel="noopener noreferrer">
+          {lang === 'zh' ? '打开原文件' : 'Open'}
+        </a>
+      </div>
+      {ordered.length > 1 && (
+        <div className="thumb-row" role="list" aria-label={lang === 'zh' ? '输出媒体列表' : 'Output media'}>
+          {ordered.slice(0, 6).map((asset, idx) => (
+            <button
+              type="button"
+              key={asset.uri}
+              className={`thumb-btn${idx === safeIndex ? ' active' : ''}`}
+              onClick={() => setSelectedIndex(idx)}
+            >
+              {asset.kind === 'image' ? (
+                <img src={asset.uri} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
+              ) : asset.poster ? (
+                <img src={asset.poster} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
+              ) : (
+                <div className="thumb-video-fallback">MP4</div>
+              )}
+              <span>{asset.label.split('/').pop()?.trim() || asset.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }

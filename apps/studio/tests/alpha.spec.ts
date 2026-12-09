@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
+import { openImproveConfig, openView } from './studio-nav';
 
 test.beforeEach(async ({ page }) => { await page.addInitScript(() => localStorage.setItem('evosprig.language', 'zh')); });
 const object=(name:string,type='string')=>({type:'object',properties:{[name]:{type}},required:[name],additionalProperties:false});
@@ -14,7 +15,7 @@ test('conditional graph keeps branch flags through canvas and spec editing',asyn
   expect((await request.post('/api/projects',{data:{spec}})).status()).toBe(201);
   await page.goto('/');await page.getByRole('button').filter({hasText:id}).click();
   const before=await(await request.get('/api/projects/'+id)).json();
-  await page.getByRole('button',{name:'规格',exact:true}).click();await page.getByRole('button',{name:'画布',exact:true}).click();
+  await openView(page,'规格');await openView(page,'画布');
   await page.getByRole('button',{name:'自动排列'}).click();await page.getByRole('button',{name:'保存',exact:true}).click();
   await expect(page.getByRole('status')).toContainText('已保存');
   await expect(page.locator('.react-flow__edge-text')).toHaveCount(2);
@@ -46,9 +47,9 @@ test('human pause validates response, resumes and appears in history',async({pag
 test('resources, scoped documents, improvement, candidate diff and export',async({page,request})=>{
   await page.goto('/');const creation=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/projects');await page.getByRole('button',{name:'＋ 新建项目'}).click();
   const id=(await(await creation).json()).id;await expect(page.locator('h1')).toHaveText(id);
-  await page.getByRole('button',{name:'资源',exact:true}).click();await page.getByRole('button',{name:'将指令保存为资源'}).click();
+  await openView(page,'资源');await page.getByRole('button',{name:'将指令保存为资源'}).click();
   await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('status')).toContainText('已保存');
-  await page.getByRole('button',{name:'记忆',exact:true}).click();
+  await openView(page,'记忆');
   await page.getByLabel('Memory content').fill('Use concise explanations.');await page.getByRole('button',{name:'保存记忆',exact:true}).click();
   await expect(page.locator('.record')).toContainText('Use concise explanations.');
   await page.getByRole('button',{name:'知识库',exact:true}).click();
@@ -57,14 +58,15 @@ test('resources, scoped documents, improvement, candidate diff and export',async
   await expect(page.locator('.knowledge-sources article').filter({hasText:'Checkpoint guide'})).toBeVisible();
   await page.getByRole('button',{name:'检索测试',exact:true}).click();
   await page.getByLabel('Document query').fill('checkpoints');await page.getByRole('button',{name:'检索',exact:true}).click();await expect(page.locator('blockquote')).toContainText('Durable checkpoints');
-  await page.getByRole('button',{name:'自进化',exact:true}).click();
+  await openView(page,'自进化');
+  await openImproveConfig(page);
   const sample=(id:string)=>({id,input:{question:id},expected:'Mock: '+JSON.stringify({question:id})});
   const suite={id:'browser-suite',metric:{kind:'exact',output_path:'answer'},search:[sample('search')],selection:[sample('selection')],release:[sample('release-a'),sample('release-b')],test:[sample('sealed')]};
   await page.getByText('导入 EvalSuite JSON',{exact:true}).click();await page.getByLabel('Evaluation suite JSON').fill(JSON.stringify(suite));await page.getByRole('button',{name:'保存任务集',exact:true}).click();
   await expect(page.getByLabel('Evaluation suite',{exact:true})).not.toHaveValue('');await page.getByRole('button',{name:'开始自进化',exact:true}).click();
   await expect(page.locator('.history-list')).toContainText('completed',{timeout:30000});
   const studies=await(await request.get('/api/projects/'+id+'/studies')).json();expect(studies[0].result.candidates.length).toBe(1);expect(studies[0].result.gate.passed).toBe(true);
-  await page.getByRole('button',{name:'版本',exact:true}).click();await page.getByRole('button',{name:'启用当前版本作为基线'}).click();
+  await openView(page,'版本');await page.getByRole('button',{name:'启用当前版本作为基线'}).click();
   await expect(page.locator('.panel')).toContainText('r1');await expect(page.getByRole('button',{name:'启用此版本',exact:true})).toBeDisabled();
   await page.getByText('instructions',{exact:true}).click();await expect(page.locator('.diff')).toContainText('Mock proposal');
   const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'导出此快照',exact:true}).click();expect((await downloading).suggestedFilename()).toBe(id+'.zip');

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
 
 test('English is the default and Chinese persists across reloads', async ({ page }) => {
   await page.goto('/');
@@ -13,7 +14,8 @@ test('English is the default and Chinese persists across reloads', async ({ page
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
   await page.locator('.project[title="hello"]').click();
-  await page.getByRole('button', { name: 'Improve', exact: true }).click();
+  await openView(page, 'Improve');
+  await openImproveConfig(page);
   await expect(page.getByLabel('Evolution method').locator('option')).toHaveCount(23);
 });
 
@@ -23,7 +25,7 @@ test('context block edits and temporal relations are usable in Studio', async ({
   await page.getByRole('button', {name:'New project'}).click();
   const project = await (await created).json();
   await expect(page.locator('h1')).toHaveText(project.id);
-  await page.getByRole('button', {name:'Memory', exact:true}).click();
+  await openView(page, 'Memory');
   await page.getByRole('button',{name:'Context & relationships',exact:true}).click();
   await page.getByLabel('Context block content').fill('Prefer concise replies.');
   await page.getByRole('button', {name:'Save context', exact:true}).click();

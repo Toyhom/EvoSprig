@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
 
 test('Run waits for project selection and prevents switching while a run starts', async ({ page, request }) => {
   const id = 'selection-' + Date.now().toString(36);
@@ -74,7 +75,8 @@ test('a late startup response preserves the newly created project and its task s
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await expect(page.locator('h1')).toHaveText(id);
   await expect(page.locator(`.project[title="${id}"]`)).toBeVisible();
-  await page.getByRole('button', { name: 'Improve', exact: true }).click();
+  await openView(page, 'Improve');
+  await openImproveConfig(page);
   await page.getByLabel('Task inputs JSON').fill(JSON.stringify(['pricing', 'roadmap', 'support', 'launch'].map(question => ({ question }))));
   const saved = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/projects/${id}/suites/from-inputs`);
   await page.getByRole('button', { name: 'Create task suite', exact: true }).click();
@@ -103,11 +105,12 @@ test('view navigation waits for project creation to finish before editing a spec
     const id = (await (await created).json()).id;
     await expect(page.locator('h1')).toHaveText(id);
     await expect(page.locator('.editor')).toHaveAttribute('aria-busy', 'true');
-    for (const view of ['Canvas', 'Spec', 'Python', 'Resources', 'History', 'Knowledge', 'Memory', 'Improve', 'Versions']) {
+    for (const view of ['Canvas', 'History', 'Knowledge', 'Improve']) {
       await expect(page.getByRole('button', { name: view, exact: true })).toBeDisabled();
     }
+    await expect(page.locator('.more-views-trigger')).toBeDisabled();
     releaseRefresh();
-    await page.getByRole('button', { name: 'Spec', exact: true }).click();
+    await openView(page, 'Spec');
     const editor = page.getByLabel('AgentSpec JSON');
     const draft = JSON.parse(await editor.inputValue());
     draft.graph.nodes.assistant.instructions = 'Keep the first edit after project creation.';

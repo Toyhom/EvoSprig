@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
 
 test('node resources, skills, shared memory and sampling survive save and run',async({page,request})=>{
  const id='configured-agent-'+Date.now().toString(36);
@@ -27,7 +28,8 @@ test('node resources, skills, shared memory and sampling survive save and run',a
  expect(saved.spec.graph.nodes.assistant.top_p).toBe(0.85);
  await page.reload();await page.locator('.project[title="'+id+'"]').click();await page.locator('.react-flow__node[data-id="assistant"]').click();
  await expect(page.getByLabel('Skill review',{exact:true})).toBeChecked();
- await page.getByRole('button',{name:'Improve',exact:true}).click();
+ await openView(page,'Improve');
+ await openImproveConfig(page);
  await expect(page.getByLabel('Task inputs JSON')).toBeVisible();
  await expect(page.locator('.check').filter({hasText:'review'})).toContainText('skill');
  await page.getByRole('button',{name:'Canvas',exact:true}).click();await page.getByRole('button',{name:'▷ Run',exact:true}).click();
@@ -74,7 +76,8 @@ test('per-agent harness and structured search are editable through Studio',async
  expect(saved.spec.graph.nodes.assistant.mailbox).toBe('analyst');
  const suite={id:'harness-tasks',search:[{id:'a',input:{question:'a'},expected:'a'}],selection:[{id:'b',input:{question:'b'},expected:'b'}],release:[{id:'c',input:{question:'c'},expected:'c'}],test:[{id:'d',input:{question:'d'},expected:'d'}]};
  expect((await request.post(`/api/projects/${id}/suites`,{data:suite})).status()).toBe(201);
- await page.getByRole('button',{name:'Improve',exact:true}).click();
+ await openView(page,'Improve');
+ await openImproveConfig(page);
  await page.getByLabel('Evolution method').selectOption('meta_harness');
  await page.getByText('Search space and method settings',{exact:true}).click();
  await page.getByLabel('Structured search',{exact:true}).check();
@@ -93,7 +96,7 @@ test('adding a code node creates its versioned resource and executor binding',as
  await page.getByRole('button',{name:'＋ New project'}).click();const id=(await(await creation).json()).id;
  await page.getByLabel('New node type').selectOption('code');
  await page.getByRole('button',{name:'Add node',exact:true}).click();
- await page.getByRole('button',{name:'Spec',exact:true}).click();
+ await openView(page,'Spec');
  const editor=page.getByLabel('AgentSpec JSON');const spec=JSON.parse(await editor.inputValue());
  const entry=Object.entries(spec.graph.nodes).find(([,node]:[string,any])=>node.type==='code')!;
  const [name,node]=entry as [string,any];

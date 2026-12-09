@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
+import { openView } from './studio-nav';
 
 test.beforeEach(async ({ page }) => { await page.addInitScript(() => localStorage.setItem('evosprig.language', 'zh')); });
 test('edit, save, run, export and preserve edits on conflicts', async ({ page, context }) => {
@@ -30,7 +31,7 @@ test('edit, save, run, export and preserve edits on conflicts', async ({ page, c
   await expect(other.getByRole('status')).toContainText('已保存');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('版本冲突');
-  await page.getByRole('button', { name: '规格', exact: true }).click();
+  await openView(page, '规格');
   await expect(page.getByLabel('AgentSpec JSON')).toContainText('Answer in one sentence.');
   await other.close();
   expect(errors).toEqual([]);
@@ -50,13 +51,13 @@ test('spec draft survives tab switching, graph roundtrip preserves hash and scre
   const measure = await page.getByTestId('rf__node-measure').boundingBox();
   const assistant = await page.getByTestId('rf__node-assistant').boundingBox();
   expect(measure!.x).toBeLessThan(assistant!.x);
-  await page.getByRole('button', { name: '规格', exact: true }).click();
+  await openView(page, '规格');
   const editor = page.getByLabel('AgentSpec JSON');
   const draft = JSON.parse(await editor.inputValue());
   draft.graph.nodes.assistant.instructions = 'Draft preserved across views';
   await editor.fill(JSON.stringify(draft, null, 2));
   await page.getByRole('button', { name: '画布', exact: true }).click();
-  await page.getByRole('button', { name: '规格', exact: true }).click();
+  await openView(page, '规格');
   await expect(editor).toContainText('Draft preserved across views');
   await page.getByRole('button', { name: '重新加载', exact: true }).first().click();
   await page.getByRole('button', { name: '放弃修改', exact: true }).click();
@@ -87,7 +88,7 @@ test('unsupported node kinds remain editable after validation rejects a draft', 
   await page.getByRole('button', { name: '＋ 新建项目' }).click();
   const id = (await (await creation).json()).id;
   await expect(page.locator('h1')).toHaveText(id);
-  await page.getByRole('button', { name: '规格', exact: true }).click();
+  await openView(page, '规格');
   const editor = page.getByLabel('AgentSpec JSON');
   const draft = JSON.parse(await editor.inputValue());
   draft.graph.nodes.assistant.type = 'unsupported-draft-kind';
@@ -98,7 +99,7 @@ test('unsupported node kinds remain editable after validation rejects a draft', 
   await page.getByRole('button', { name: '保存', exact: true }).click();
   expect((await rejected).status()).toBe(422);
   await expect(page.getByRole('status')).toContainText('literal_error');
-  await page.getByRole('button', { name: '规格', exact: true }).click();
+  await openView(page, '规格');
   await expect(editor).toContainText('unsupported-draft-kind');
   draft.graph.nodes.assistant.type = 'model';
   await editor.fill(JSON.stringify(draft, null, 2));

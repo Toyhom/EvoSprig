@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
 
 test('input-only tasks use judge scoring and expose all registered strategies',async({page,request})=>{
   await page.addInitScript(()=>localStorage.setItem('evosprig.language','en'));
@@ -7,11 +8,12 @@ test('input-only tasks use judge scoring and expose all registered strategies',a
   await page.getByRole('button',{name:'＋ New project'}).click();
   const id=(await(await creation).json()).id;
   await expect(page.locator('h1')).toHaveText(id);
-  await page.getByRole('button',{name:'Resources',exact:true}).click();
+  await openView(page,'Resources');
   await page.getByRole('button',{name:'Create instruction resource'}).click();
   await page.getByRole('button',{name:'Save',exact:true}).click();
   await expect(page.getByRole('status')).toContainText('Saved');
-  await page.getByRole('button',{name:'Improve',exact:true}).click();
+  await openView(page,'Improve');
+  await openImproveConfig(page);
   await expect(page.getByLabel('Evolution method').locator('option')).toHaveCount(23);
   await expect(page.getByLabel('Task inputs JSON')).toBeVisible();
   await page.getByLabel('Task inputs JSON').fill(JSON.stringify(['pricing','roadmap','support','launch'].map(question=>({question}))));
@@ -26,7 +28,6 @@ test('input-only tasks use judge scoring and expose all registered strategies',a
   expect(suites.find((suite:{suite_id:string})=>suite.suite_id===suiteId)?.suite.metric.kind).toBe('llm_judge');
   await page.getByRole('button',{name:'Start improvement',exact:true}).click();
   await expect(page.locator('.history-list')).toContainText('completed',{timeout:30000});
-  await page.getByRole('button',{name:'Compare prompts, skills and outputs',exact:true}).click();
   await expect(page.locator('.comparison-case')).toHaveCount(2);
   await expect(page.locator('.comparison-case').first()).toContainText('0.50');
 });
