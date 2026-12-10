@@ -1,0 +1,214 @@
+import { test, expect } from '@playwright/test';
+import { openImproveConfig, openView } from './studio-nav';
+
+test('universal inspect tab shows run overview, structured tables, and stays on inspect across canvas nodes', async ({ page, request }) => {
+  const id = 'universal-inspect-' + Date.now().toString(36);
+  const actions = [
+    { task: 'Ship node inspector', owner: 'Alice', due: 'Friday' },
+    { task: 'Record open-day demo', owner: 'Bob', due: 'Monday' },
+  ];
+  const spec = {
+    spec_version: '0.3',
+    id,
+    input_schema: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] },
+    output_schema: { type: 'object' },
+    models: { main: { binding: 'main', requires: ['text'] } },
+    tools: {},
+    resources: {},
+    graph: {
+      entry: 'prepare',
+      nodes: {
+        prepare: {
+          type: 'transform',
+          inputs: {
+            topic: { ref: 'input.topic' },
+            notes: { value: '## Summary\n- Ready for review\n- All tests green' },
+            actions: { value: actions },
+          },
+          output_schema: { type: 'object' },
+        },
+        summarize: {
+          type: 'model',
+          model: 'main',
+          instructions: 'Write a short follow-up from the prepared meeting actions.',
+          inputs: {
+            topic: { ref: 'nodes.prepare.output.topic' },
+            notes: { ref: 'nodes.prepare.output.notes' },
+          },
+          output_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        },
+      },
+      edges: [{ source: 'prepare', target: 'summarize' }],
+      output: {
+        notes: { ref: 'nodes.prepare.output.notes' },
+        actions: { ref: 'nodes.prepare.output.actions' },
+        summary: { ref: 'nodes.summarize.output.text' },
+      },
+    },
+  };
+  expect((await request.post('/api/projects', { data: { spec } })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.locator(`.project[title="${id}"]`).click();
+  await expect(page.locator('.editor')).toHaveAttribute('aria-busy', 'false');
+
+  await page.getByLabel('Run input', { exact: true }).fill(JSON.stringify({ topic: 'Q4 roadmap review' }));
+  await page.getByRole('button', { name: '▷ Run', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('succeeded');
+
+  // Canvas nodes display live execution badges.
+  await expect(page.locator('.react-flow__node[data-id="prepare"] .node-run-pill.status-succeeded')).toBeVisible();
+  await expect(page.locator('.react-flow__node[data-id="summarize"] .node-run-pill.status-succeeded')).toBeVisible();
+
+  // Switch inspector to Inspect tab and verify Run overview: input -> timeline -> structured output table.
+  await page.getByRole('tab', { name: 'Inspect', exact: true }).click();
+  const inspectPanel = page.locator('.dbg-inspector');
+  await expect(inspectPanel).toContainText('Overall input');
+  await expect(inspectPanel).toContainText('Q4 roadmap review');
+  await expect(inspectPanel.locator('.dbg-timeline-row')).toHaveCount(2);
+  await expect(inspectPanel.locator('.out-table')).toContainText('Ship node inspector');
+  await expect(inspectPanel.locator('.out-table')).toContainText('Alice');
+
+  // Toggle raw JSON view on final output and back.
+  const finalCard = inspectPanel.locator('.dbg-section-card').last();
+  await finalCard.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(finalCard.locator('.out-raw-pre')).toContainText('"owner": "Alice"');
+  await finalCard.getByRole('button', { name: 'Formatted', exact: true }).click();
+  await expect(finalCard.locator('.out-table')).toBeVisible();
+
+  // Option 1-A: clicking canvas nodes while on Inspect stays on Inspect and switches per-node I/O/Process.
+  await page.locator('.react-flow__node[data-id="prepare"]').click();
+  await expect(page.getByRole('tab', { name: 'Inspect', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(inspectPanel.locator('.dbg-node-title-line')).toContainText('prepare');
+  await inspectPanel.getByRole('tab', { name: 'Input', exact: true }).click();
+  await expect(inspectPanel).toContainText('Q4 roadmap review');
+  await inspectPanel.getByRole('tab', { name: 'Output', exact: true }).click();
+  await expect(inspectPanel.locator('.out-table')).toContainText('Record open-day demo');
+
+  // Clicking the next canvas node switches smoothly to summarize and exposes its model trace & events.
+  await page.locator('.react-flow__node[data-id="summarize"]').click();
+  await expect(inspectPanel.locator('.dbg-node-title-line')).toContainText('summarize');
+  await inspectPanel.getByRole('tab', { name: /Process/ }).click();
+  await expect(inspectPanel).toContainText('Model & tool trace');
+  await expect(inspectPanel).toContainText('Execution events');
+  await expect(inspectPanel).toContainText('model.completed');
+});
+
+test('compound map node inspect lists nested children and drills into item details', async ({ page, request }) => {
+  const id = 'map-inspect-' + Date.now().toString(36);
+  const body = {
+    entry: 'draft',
+    nodes: {
+      draft: {
+        type: 'transform',
+        inputs: { chapter: { ref: 'input.item' } },
+        output_schema: { type: 'object' },
+      },
+    },
+    edges: [],
+    output: { chapter: { ref: 'nodes.draft.output.chapter' } },
+  };
+  const spec = {
+    spec_version: '0.3',
+    id,
+    input_schema: { type: 'object' },
+    output_schema: { type: 'object' },
+    models: {},
+    tools: {},
+    resources: {},
+    graph: {
+      entry: 'chapters',
+      nodes: {
+        chapters: {
+          type: 'map',
+          items: { value: ['Chapter One', 'Chapter Two'] },
+          body,
+          inputs: {},
+          output_schema: { type: 'object' },
+        },
+      },
+      edges: [],
+      output: { chapters: { ref: 'nodes.chapters.output' } },
+    },
+  };
+  expect((await request.post('/api/projects', { data: { spec } })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.locator(`.project[title="${id}"]`).click();
+  await page.getByRole('button', { name: '▷ Run', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('succeeded');
+
+  await page.getByRole('tab', { name: 'Inspect', exact: true }).click();
+  await page.locator('.react-flow__node[data-id="chapters"]').click();
+  const inspectPanel = page.locator('.dbg-inspector');
+  await expect(inspectPanel.locator('.dbg-child-chip')).toHaveCount(2);
+  await inspectPanel.locator('.dbg-child-chip').nth(1).click();
+  await inspectPanel.getByRole('tab', { name: 'Input', exact: true }).click();
+  await expect(inspectPanel).toContainText('Chapter Two');
+  await inspectPanel.getByRole('button', { name: /Back to parent/ }).click();
+  await expect(inspectPanel.locator('.dbg-child-chip')).toHaveCount(2);
+});
+
+test('evolution trajectory renders from study events and surfaces clickable canvas score badges', async ({ page, request }) => {
+  const id = 'evo-curve-' + Date.now().toString(36);
+  const spec = {
+    spec_version: '0.3',
+    id,
+    input_schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
+    output_schema: { type: 'object' },
+    models: { main: { binding: 'main', requires: ['text'] } },
+    tools: {},
+    resources: { guide: { path: 'prompts/guide.md', role: 'prompt' } },
+    graph: {
+      entry: 'tutor',
+      nodes: {
+        tutor: {
+          type: 'model',
+          model: 'main',
+          instructions: { resource: 'guide' },
+          inputs: { question: { ref: 'input.question' } },
+          output_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+        },
+      },
+      edges: [],
+      output: { answer: { ref: 'nodes.tutor.output.text' } },
+    },
+  };
+  expect((await request.post('/api/projects', {
+    data: { spec, resources: { guide: 'Explain the concept concisely.' } },
+  })).status()).toBe(201);
+  expect((await request.post(`/api/projects/${id}/suites/from-inputs`, {
+    data: {
+      name: 'tutor-suite',
+      inputs: [{ question: 'recursion' }, { question: 'graphs' }, { question: 'caching' }, { question: 'indexing' }],
+    },
+  })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.locator(`.project[title="${id}"]`).click();
+  await openView(page, 'Improve');
+  await openImproveConfig(page);
+  await page.getByLabel('Evolution target node').selectOption('/graph/nodes/tutor');
+  await page.getByLabel('Search rounds', { exact: true }).fill('2');
+  await page.getByText('Budget and adoption criteria', { exact: true }).click();
+  await page.getByLabel('Minimum validation samples').fill('1');
+  await page.getByRole('button', { name: 'Start improvement', exact: true }).click();
+  await expect(page.locator('.opt-study-strip')).toContainText('completed', { timeout: 30000 });
+
+  // Score trajectory chart renders from real study.events with best-so-far legend.
+  await expect(page.locator('.evo-chart')).toBeVisible();
+  await expect(page.locator('.evo-chart-legend')).toContainText('Best-so-far curve');
+  expect(await page.locator('.evo-chart circle').count()).toBeGreaterThanOrEqual(2);
+
+  // Switch back to Canvas: restrained score badges appear on HUD and the evolved node card.
+  await openView(page, 'Canvas');
+  const hudPill = page.locator('.canvas-evo-pill');
+  const nodePill = page.locator('.react-flow__node[data-id="tutor"] .node-evo-pill');
+  await expect(hudPill).toBeVisible();
+  await expect(nodePill).toBeVisible();
+
+  // Clicking the node score badge navigates straight back to the Improve workbench.
+  await nodePill.click();
+  await expect(page.locator('.opt-workbench')).toBeVisible();
+  await expect(page.locator('.evo-chart')).toBeVisible();
+});

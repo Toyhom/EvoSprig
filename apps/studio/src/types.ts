@@ -25,7 +25,87 @@ export type Spec = {
 export type Document = { canvas?: import("./canvas").CanvasState; id: string; revision: number; spec: Spec; spec_hash: string; resources: Record<string,string>|null; layout: Record<string, { x: number; y: number }> };
 export type Api = (path: string, init?: RequestInit) => Promise<Response>;
 export type Lang = 'zh'|'en';
-export type Run = {run_id:string; agent_version:string; status:string; output:unknown; error:unknown; usage:Json; events:Json[]; waiting:{path:string; kind:string; input?:unknown; schema?:Json}[]};
+export type Run = {
+  run_id: string;
+  agent_version: string;
+  status: string;
+  input?: unknown;
+  output: unknown;
+  error: unknown;
+  usage: Json;
+  duration_seconds?: number;
+  events: Json[];
+  waiting: { path: string; kind: string; input?: unknown; schema?: Json }[];
+};
+
+export type NodeExecutionEvent = {
+  sequence?: number;
+  timestamp?: string;
+  type: string;
+  data?: Json;
+};
+
+export type NodeTraceToolCall = {
+  id: string;
+  name: string;
+  arguments: unknown;
+};
+
+export type NodeTraceMessage = {
+  role: string;
+  content: unknown;
+  tool_call_id?: string;
+  tool_calls?: NodeTraceToolCall[];
+  final?: boolean;
+};
+
+export type NodeExecutionMetrics = {
+  duration_seconds?: number | null;
+  model?: string | null;
+  model_calls?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  tool_calls?: number;
+  tool_rounds?: number;
+  output_retries?: number;
+};
+
+export type NodeChildSummary = {
+  node_id: string;
+  name: string;
+  status: string;
+  duration_seconds?: number | null;
+};
+
+export type NodeExecutionDetail = {
+  node_id: string;
+  name: string;
+  type: string;
+  status: string;
+  inputs: unknown;
+  output: unknown;
+  feedback?: { reason?: string; feedback?: { message?: string } }[];
+  error: unknown;
+  path: string[];
+  source_prefix: string;
+  events?: NodeExecutionEvent[];
+  trace?: NodeTraceMessage[];
+  metrics?: NodeExecutionMetrics;
+  children?: NodeChildSummary[];
+};
+
+export type NodeRunBadge = {
+  status: string;
+  durationSeconds?: number;
+  stepId: string;
+};
+
+export type NodeEvolutionBadge = {
+  baseline: number;
+  selected: number;
+  studyId: string;
+  targetNode?: string;
+};
 export function orderedNodes(spec: Spec): [string, NodeSpec][] {
   const pending = new Set(Object.keys(spec.graph.nodes)); const order: string[] = [];
   while (pending.size) {

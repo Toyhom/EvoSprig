@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
 import io
 import json
+import re
 import secrets
 import shutil
 import uuid
@@ -37,6 +39,105 @@ from .evolution_api import install_evolution_routes
 from .memory_api import install_memory_routes
 from .studies import StudyWorker
 from .worker import Worker
+
+
+_DATA_URI_BASE64 = re.compile(r"data:([a-zA-Z0-9.+/-]+);base64,[A-Za-z0-9+/=\s]{128,}")
+_RAW_BASE64_KEY = re.compile(r"(^|_)(base64|bytes)$", re.IGNORECASE)
+_JSON_BASE64_FIELD = re.compile(
+    r'("([^"]*(?:base64|bytes))"\s*:\s*)"([A-Za-z0-9+/=_\-]{128,})"',
+    re.IGNORECASE,
+)
+
+
+def _sanitize_trace_value(value: Any, *, max_chars: int = 2400, max_depth: int = 6) -> Any:
+    if max_depth <= 0:
+        return "[truncated: max depth]"
+    if isinstance(value, str):
+        cleaned = _DATA_URI_BASE64.sub(lambda m: f"[{m.group(1)} base64 omitted]", value)
+        cleaned = _JSON_BASE64_FIELD.sub(
+            lambda m: f'{m.group(1)}"[base64 omitted ({len(m.group(3))} chars)]"',
+            cleaned,
+        )
+        if len(cleaned) > max_chars:
+            return f"{cleaned[:max_chars]}… [truncated, {len(cleaned)} chars total]"
+        return cleaned
+    if isinstance(value, list):
+        limit = 40
+        items = [_sanitize_trace_value(item, max_chars=max_chars, max_depth=max_depth - 1) for item in value[:limit]]
+        if len(value) > limit:
+            items.append(f"… [{len(value) - limit} more items omitted]")
+        return items
+    if isinstance(value, dict):
+        result: dict[str, Any] = {}
+        for idx, (key, item) in enumerate(value.items()):
+            if idx >= 60:
+                result["…"] = f"[{len(value) - 60} more keys omitted]"
+                break
+            if isinstance(key, str) and _RAW_BASE64_KEY.search(key) and isinstance(item, str) and len(item) > 128:
+                result[key] = f"[base64 omitted ({len(item)} chars)]"
+            else:
+                result[key] = _sanitize_trace_value(item, max_chars=max_chars, max_depth=max_depth - 1)
+        return result
+    return value
+
+
+def _event_duration_seconds(events: list[dict[str, Any]]) -> float | None:
+    started = next((e.get("timestamp") for e in events if e.get("type") == "node.started"), None)
+    finished = None
+    for e in reversed(events):
+        if e.get("type") in {"node.completed", "node.failed", "node.skipped"}:
+            finished = e.get("timestamp")
+            break
+    if not (isinstance(started, str) and isinstance(finished, str)):
+        return None
+    try:
+        return max(0.0, round((datetime.fromisoformat(finished) - datetime.fromisoformat(started)).total_seconds(), 3))
+    except ValueError:
+        return None
+
+
+def _build_node_trace(slot: dict[str, Any]) -> list[dict[str, Any]]:
+    messages = slot.get("messages")
+    trace: list[dict[str, Any]] = []
+    if isinstance(messages, list):
+        for msg in messages[:40]:
+            if not isinstance(msg, dict):
+                continue
+            role = str(msg.get("role") or "unknown")
+            entry: dict[str, Any] = {
+                "role": role,
+                "content": _sanitize_trace_value(msg.get("content"), max_chars=2400),
+            }
+            if msg.get("tool_call_id"):
+                entry["tool_call_id"] = str(msg["tool_call_id"])
+            raw_calls = msg.get("tool_calls")
+            if isinstance(raw_calls, list) and raw_calls:
+                calls = []
+                for call in raw_calls[:16]:
+                    if not isinstance(call, dict):
+                        continue
+                    fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+                    calls.append(
+                        {
+                            "id": str(call.get("id") or ""),
+                            "name": str(fn.get("name") or call.get("name") or ""),
+                            "arguments": _sanitize_trace_value(
+                                fn.get("arguments") if "arguments" in fn else call.get("arguments"),
+                                max_chars=1200,
+                            ),
+                        }
+                    )
+                if calls:
+                    entry["tool_calls"] = calls
+            trace.append(entry)
+    response = slot.get("response")
+    if isinstance(response, dict):
+        text = response.get("text")
+        if isinstance(text, str) and text.strip() and not response.get("tool_calls"):
+            sanitized_text = _sanitize_trace_value(text, max_chars=2400)
+            if not (trace and trace[-1].get("role") == "assistant" and trace[-1].get("content") == sanitized_text):
+                trace.append({"role": "assistant", "content": sanitized_text, "final": True})
+    return trace
 
 
 class ProjectBody(Contract):
@@ -450,14 +551,87 @@ def create_app(
         except (ValueError, KeyError, IndexError):
             raise HTTPException(404, "node execution is unavailable") from None
         debug = record["metadata"].get("context", {}).get("debug", {})
-        return {"node_id": node_path, "name": node_path.rsplit("/", 1)[-1],
-                "type": node.type, "status": slot["status"],
-                "inputs": slot.get("inputs"), "output": slot.get("output"),
-                "feedback": [event["data"] for event in summary["events"]
-                             if event.get("node_id") == node_path
-                             and event["type"] in {"model.feedback", "tool.feedback"}][-5:],
-                "error": summary["error"] if (summary["error"] or {}).get("node_id") == node_path else None,
-                "path": debug.get("path", []) + path, "source_prefix": prefix}
+        all_events = summary["events"]
+        node_events = [event for event in all_events if event.get("node_id") == node_path]
+        input_tokens = 0
+        output_tokens = 0
+        model_calls = 0
+        tool_calls = 0
+        model_name: str | None = None
+        for event in node_events:
+            etype = event.get("type")
+            edata = event.get("data") if isinstance(event.get("data"), dict) else {}
+            if etype in {"model.started", "model.completed"} and isinstance(edata.get("model"), str):
+                model_name = edata["model"]
+            if etype in {"model.completed", "model.rejected"}:
+                model_calls += 1
+                usage = edata.get("usage") if isinstance(edata.get("usage"), dict) else {}
+                input_tokens += int(usage.get("input_tokens") or 0)
+                output_tokens += int(usage.get("output_tokens") or 0)
+            elif etype == "tool.request":
+                tool_calls += 1
+        metrics = {
+            "duration_seconds": _event_duration_seconds(node_events),
+            "model": model_name,
+            "model_calls": max(model_calls, int(slot.get("turn") or 0)),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "tool_calls": tool_calls,
+            "tool_rounds": int(slot.get("tool_rounds") or 0),
+            "output_retries": int(slot.get("output_retries") or 0),
+        }
+        child_prefix = node_path + "/"
+        child_events_map: dict[str, list[dict[str, Any]]] = {}
+        child_order: list[str] = []
+        for event in all_events:
+            cid = event.get("node_id")
+            if isinstance(cid, str) and cid.startswith(child_prefix):
+                if cid not in child_events_map:
+                    child_order.append(cid)
+                    child_events_map[cid] = []
+                child_events_map[cid].append(event)
+        cp_nodes = record["checkpoint"]["nodes"]
+        for cid in cp_nodes:
+            if cid.startswith(child_prefix) and cid not in child_events_map:
+                child_order.append(cid)
+                child_events_map[cid] = []
+        children = [
+            {
+                "node_id": cid,
+                "name": cid.rsplit("/", 1)[-1],
+                "status": cp_nodes.get(cid, {}).get("status", "unknown"),
+                "duration_seconds": _event_duration_seconds(child_events_map.get(cid, [])),
+            }
+            for cid in child_order[:60]
+        ]
+        return {
+            "node_id": node_path,
+            "name": node_path.rsplit("/", 1)[-1],
+            "type": node.type,
+            "status": slot["status"],
+            "inputs": slot.get("inputs"),
+            "output": slot.get("output"),
+            "feedback": [
+                event["data"]
+                for event in node_events
+                if event["type"] in {"model.feedback", "tool.feedback"}
+            ][-5:],
+            "error": summary["error"] if (summary["error"] or {}).get("node_id") == node_path else None,
+            "path": debug.get("path", []) + path,
+            "source_prefix": prefix,
+            "events": [
+                {
+                    "sequence": event.get("sequence"),
+                    "timestamp": event.get("timestamp"),
+                    "type": event.get("type"),
+                    "data": _sanitize_trace_value(event.get("data", {}), max_chars=1200),
+                }
+                for event in node_events[-80:]
+            ],
+            "trace": _build_node_trace(slot),
+            "metrics": metrics,
+            "children": children,
+        }
 
     @app.get("/api/projects/{project_id}/runs")
     async def project_runs(project_id: str, summary: bool = False):

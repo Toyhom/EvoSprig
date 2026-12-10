@@ -176,7 +176,29 @@
   color: var(--accent); background: var(--accent-soft); border-color: var(--accent-border);
 }
 
-.evo-chart { width: 100%; height: 168px; display: block; color: var(--ink); }
+.evo-chart-wrap { display: flex; flex-direction: column; gap: 6px; }
+.evo-chart-legend {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  font-size: 10.5px; color: var(--muted);
+}
+.evo-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.evo-legend-line.is-best { display: inline-block; width: 14px; height: 2px; border-radius: 2px; background: var(--ink); }
+.evo-legend-dot.is-trial {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  border: 1.5px solid var(--muted-soft); background: var(--panel-bg);
+}
+.evo-legend-dash {
+  display: inline-block; width: 14px; height: 0;
+  border-top: 1.5px dashed var(--muted-soft);
+}
+.evo-live-pill {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 1px 7px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border);
+  font-family: var(--font-code); font-size: 10px; font-weight: 600; color: var(--ink);
+}
+.evo-chart { width: 100%; height: 176px; display: block; color: var(--ink); }
 
 .opt-split-bar {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px;

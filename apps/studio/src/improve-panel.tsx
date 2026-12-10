@@ -3,7 +3,7 @@ import { Icon } from './studio-ui';
 import { OutputMediaStage, mediaAssets } from './media-preview';
 import { usedResources, type Api, type Document, type Graph, type Lang, type NodeSpec } from './types';
 
-type Props = { doc: Document; api: Api; lang: Lang; onError: (error: unknown) => void; dirty: boolean; initialTarget?: string };
+type Props = { doc: Document; api: Api; lang: Lang; onError: (error: unknown) => void; dirty: boolean; initialTarget?: string; initialStudyId?: string };
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 const post = (body?: unknown): RequestInit => ({ method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
 const say = (lang: Lang, zh: string, en: string) => (lang === 'zh' ? zh : en);
@@ -11,9 +11,12 @@ const say = (lang: Lang, zh: string, en: string) => (lang === 'zh' ? zh : en);
 type SuiteInfo = { suite_id: string; suite: { id: string; search: unknown[]; selection: unknown[]; release: unknown[]; test: unknown[] } };
 type ReportSummary = { score: number; count: number; tags: Record<string, number> };
 type HistoryPoint = { score?: number; search_score?: number; selection_score?: number; round?: number; label?: string };
+export type StudyEvent = { sequence?: number; time?: number; type: string; data?: Record<string, unknown> };
 export type Study = {
   id: string;
   status: string;
+  created_at?: number;
+  events?: StudyEvent[];
   usage: Record<string, number>;
   error: string | null;
   config: { method: string; target?: { node: string; modules?: string[] } };
@@ -101,16 +104,173 @@ function diffLines(beforeText: string, afterText: string): DiffRow[] {
   return rows;
 }
 
-function primaryScores(study?: Study) {
+export function primaryScores(study?: Study) {
   const reports = study?.result?.reports;
-  if (!reports) return null;
-  for (const split of ['release', 'selection', 'search', 'test']) {
-    const group = reports[split];
-    if (group && typeof group.baseline?.score === 'number' && typeof group.selected?.score === 'number') {
-      return { split, baseline: group.baseline.score, selected: group.selected.score, count: group.selected.count ?? 0 };
+  if (reports) {
+    for (const split of ['release', 'selection', 'search', 'test']) {
+      const group = reports[split];
+      if (group && typeof group.baseline?.score === 'number' && typeof group.selected?.score === 'number') {
+        return { split, baseline: group.baseline.score, selected: group.selected.score, count: group.selected.count ?? 0, live: false };
+      }
     }
   }
+  // Live fallback from persisted study.events while running (or when result lacks reports)
+  const evals = (study?.events ?? []).filter(
+    e => e.type === 'evaluation.completed' && typeof e.data?.score === 'number'
+  );
+  if (evals.length) {
+    const selectionEvals = evals.filter(e => e.data?.split === 'selection');
+    const series = selectionEvals.length ? selectionEvals : evals;
+    const baseline = Number(series[0].data!.score);
+    const best = Math.max(...series.map(e => Number(e.data!.score)));
+    const split = String(series[0].data?.split ?? 'search');
+    return { split, baseline, selected: best, count: Number(series[0].data?.count ?? 0), live: true };
+  }
   return null;
+}
+
+type TrajectoryPoint = { label: string; score: number; best: number; split?: string; isValidation?: boolean };
+
+function extractTrajectory(study: Study, studies: Study[], lang: Lang): { points: TrajectoryPoint[]; baselineRef: number; source: 'events' | 'history' | 'splits' | 'studies' | 'pair' } {
+  const kpi = primaryScores(study);
+  const baseScore = kpi?.baseline ?? 0;
+
+  // 1. Universal live source: study.events (emitted by all 23 algorithms in real time)
+  const rawEvents = study.events ?? [];
+  const evalEvents = rawEvents.filter(
+    e => e.type === 'evaluation.completed' && typeof e.data?.score === 'number'
+  );
+  if (evalEvents.length >= 1) {
+    const selectionOnly = evalEvents.filter(e => e.data?.split === 'selection');
+    const chosen = selectionOnly.length >= 2 || (selectionOnly.length === 1 && evalEvents.length <= 2)
+      ? selectionOnly
+      : evalEvents.filter(e => e.data?.split === 'search').length
+        ? evalEvents.filter(e => e.data?.split === 'search')
+        : evalEvents;
+
+    // Deduplicate consecutive identical version evaluations if both search/selection appeared, keep progression readable (up to 14 points).
+    let runningBest = -Infinity;
+    const points: TrajectoryPoint[] = chosen.map((ev, idx) => {
+      const score = Number(ev.data!.score);
+      runningBest = Math.max(runningBest, score);
+      return {
+        label: idx === 0 ? say(lang, '基线', 'Base') : `E${idx}`,
+        score,
+        best: runningBest,
+        split: String(ev.data?.split ?? 'search'),
+      };
+    });
+
+    // Append final paired release validation score when available.
+    const releaseSelected = study.result?.reports?.release?.selected?.score;
+    const releaseBaseline = study.result?.reports?.release?.baseline?.score;
+    if (typeof releaseSelected === 'number') {
+      const valBest = Math.max(runningBest, releaseSelected);
+      points.push({
+        label: say(lang, '验证', 'Release'),
+        score: releaseSelected,
+        best: valBest,
+        split: 'release',
+        isValidation: true,
+      });
+    }
+
+    // Downsample gracefully if there are very many evaluations while always keeping first, best jumps, and last.
+    const trimmed = points.length <= 12
+      ? points
+      : [
+          points[0],
+          ...points.slice(1, -1).filter((p, i, arr) => {
+            const prevBest = i === 0 ? points[0].best : arr[i - 1].best;
+            return p.best > prevBest + 1e-6 || i % Math.ceil(arr.length / 8) === 0;
+          }).slice(0, 10),
+          points[points.length - 1],
+        ];
+
+    const baselineRef = typeof releaseBaseline === 'number' ? releaseBaseline : trimmed[0].score;
+    return { points: trimmed, baselineRef, source: 'events' };
+  }
+
+  // 2. Fallback: algorithm method.history (for imported/legacy records without events)
+  const rawHistory = study.result?.method?.history;
+  if (Array.isArray(rawHistory) && rawHistory.length >= 2) {
+    let runningBest = -Infinity;
+    const extracted = rawHistory
+      .map((item, idx) => {
+        const val = typeof item.selection_score === 'number'
+          ? item.selection_score
+          : typeof item.score === 'number'
+            ? item.score
+            : typeof item.search_score === 'number'
+              ? item.search_score
+              : null;
+        if (val === null) return null;
+        runningBest = Math.max(runningBest, val);
+        return {
+          label: item.label || (idx === 0 ? say(lang, '基线', 'Base') : `R${item.round ?? idx}`),
+          score: val,
+          best: runningBest,
+        };
+      })
+      .filter((x): x is TrajectoryPoint => x !== null);
+    if (extracted.length >= 2) {
+      const sliced = extracted.slice(0, 10);
+      return { points: sliced, baselineRef: sliced[0].score, source: 'history' };
+    }
+  }
+
+  // 3. Fallback: report splits
+  const reports = study.result?.reports;
+  if (reports) {
+    const order = ['search', 'selection', 'release', 'test'] as const;
+    const labels: Record<string, string> = {
+      search: say(lang, '搜索', 'Search'),
+      selection: say(lang, '选择', 'Select'),
+      release: say(lang, '验证', 'Release'),
+      test: say(lang, '测试', 'Test'),
+    };
+    let runningBest = baseScore;
+    const splitPoints = order
+      .filter(split => reports[split] && typeof reports[split].selected?.score === 'number')
+      .map(split => {
+        const score = reports[split].selected?.score ?? 0;
+        runningBest = Math.max(runningBest, score);
+        return { label: labels[split], score, best: runningBest, split };
+      });
+    if (splitPoints.length >= 2) {
+      return { points: splitPoints, baselineRef: baseScore, source: 'splits' };
+    }
+  }
+
+  // 4. Fallback: cross-study progression
+  const completed = studies
+    .filter(s => s.status === 'completed' && primaryScores(s))
+    .slice(0, 8)
+    .reverse();
+  if (completed.length >= 2) {
+    let runningBest = -Infinity;
+    return {
+      points: completed.map((s, idx) => {
+        const sc = primaryScores(s)!.selected;
+        runningBest = Math.max(runningBest, sc);
+        return { label: `R${idx + 1}`, score: sc, best: runningBest };
+      }),
+      baselineRef: primaryScores(completed[0])!.baseline,
+      source: 'studies',
+    };
+  }
+
+  if (kpi) {
+    return {
+      points: [
+        { label: say(lang, '基线', 'Base'), score: kpi.baseline, best: kpi.baseline },
+        { label: say(lang, '候选', 'Evolved'), score: kpi.selected, best: Math.max(kpi.baseline, kpi.selected) },
+      ],
+      baselineRef: kpi.baseline,
+      source: 'pair',
+    };
+  }
+  return { points: [], baselineRef: 0, source: 'pair' };
 }
 
 function formatCompactValue(value: unknown): string {
@@ -124,136 +284,120 @@ function formatCompactValue(value: unknown): string {
 }
 
 function ScoreTrajectoryChart({ study, studies, lang }: { study: Study; studies: Study[]; lang: Lang }) {
-  const { points, baselineRef } = useMemo(() => {
-    const kpi = primaryScores(study);
-    const baseScore = kpi?.baseline ?? 0;
-    const rawHistory = study.result?.method?.history;
-    if (Array.isArray(rawHistory) && rawHistory.length >= 2) {
-      const extracted = rawHistory
-        .map((item, idx) => {
-          const val = typeof item.selection_score === 'number'
-            ? item.selection_score
-            : typeof item.score === 'number'
-              ? item.score
-              : typeof item.search_score === 'number'
-                ? item.search_score
-                : null;
-          if (val === null) return null;
-          return { label: item.label || (idx === 0 ? say(lang, '基线', 'Base') : `R${item.round ?? idx}`), score: val };
-        })
-        .filter((x): x is { label: string; score: number } => x !== null);
-      if (extracted.length >= 2) {
-        const sliced = extracted.slice(0, 8);
-        return { points: sliced, baselineRef: sliced[0].score };
-      }
-    }
-
-    const reports = study.result?.reports;
-    if (reports) {
-      const order = ['search', 'selection', 'release', 'test'] as const;
-      const labels: Record<string, string> = {
-        search: say(lang, '搜索', 'Search'),
-        selection: say(lang, '选择', 'Select'),
-        release: say(lang, '验证', 'Release'),
-        test: say(lang, '测试', 'Test'),
-      };
-      const splitPoints = order
-        .filter(split => reports[split] && typeof reports[split].selected?.score === 'number')
-        .map(split => ({
-          label: labels[split],
-          score: reports[split].selected?.score ?? 0,
-        }));
-      if (splitPoints.length >= 2) {
-        return { points: splitPoints, baselineRef: baseScore };
-      }
-    }
-
-    const completed = studies
-      .filter(s => s.status === 'completed' && primaryScores(s))
-      .slice(0, 6)
-      .reverse();
-    if (completed.length >= 2) {
-      return {
-        points: completed.map((s, idx) => ({ label: `R${idx + 1}`, score: primaryScores(s)!.selected })),
-        baselineRef: primaryScores(completed[0])!.baseline,
-      };
-    }
-
-    return kpi
-      ? {
-          points: [
-            { label: say(lang, '基线', 'Base'), score: kpi.baseline },
-            { label: say(lang, '候选', 'Evolved'), score: kpi.selected },
-          ],
-          baselineRef: kpi.baseline,
-        }
-      : { points: [], baselineRef: 0 };
-  }, [study, studies, lang]);
+  const { points, baselineRef, source } = useMemo(
+    () => extractTrajectory(study, studies, lang),
+    [study, studies, lang]
+  );
 
   if (!points.length) return null;
 
-  const w = 520, h = 166, padL = 42, padR = 24, padT = 24, padB = 28;
+  const isLive = ['queued', 'running'].includes(study.status);
+  const w = 520, h = 176, padL = 42, padR = 24, padT = 26, padB = 30;
   const innerW = w - padL - padR;
   const innerH = h - padT - padB;
   const xAt = (i: number) => (points.length === 1 ? padL + innerW / 2 : padL + 22 + (i / (points.length - 1)) * (innerW - 44));
   const yAt = (v: number) => padT + (1 - Math.max(0, Math.min(1, v))) * innerH;
 
-  const selPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i)} ${yAt(p.score)}`).join(' ');
-  const areaPath = `${selPath} L ${xAt(points.length - 1)} ${padT + innerH} L ${xAt(0)} ${padT + innerH} Z`;
+  // Monotonic best-so-far envelope + individual trial points (when trials dip below best)
+  const hasTrialDip = points.some(p => Math.abs(p.best - p.score) > 0.005);
+  const bestPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i)} ${yAt(p.best)}`).join(' ');
+  const rawPath = points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i)} ${yAt(p.score)}`).join(' ');
+  const areaPath = points.length > 1
+    ? `${bestPath} L ${xAt(points.length - 1)} ${padT + innerH} L ${xAt(0)} ${padT + innerH} Z`
+    : '';
   const last = points[points.length - 1];
-  const improved = last.score > baselineRef + 1e-6;
+  const improved = last.best > baselineRef + 1e-6;
 
   return (
-    <svg className="evo-chart" viewBox={`0 0 ${w} ${h}`} fill="none" role="img" aria-label={say(lang, '得分对比曲线', 'Score trajectory')}>
-      <defs>
-        <linearGradient id="evosprigMonoArea" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {[1, 0.5, 0].map(tick => (
-        <g key={tick}>
-          <line x1={padL} y1={yAt(tick)} x2={w - padR} y2={yAt(tick)} stroke="var(--border)" strokeDasharray={tick === 0 ? undefined : '3 4'} />
-          <text x={padL - 8} y={yAt(tick) + 3.5} textAnchor="end" fill="var(--muted-soft)" fontSize="10" fontFamily="var(--font-code)">{tick.toFixed(1)}</text>
-        </g>
-      ))}
-      <line x1={padL} y1={yAt(baselineRef)} x2={w - padR} y2={yAt(baselineRef)} stroke="var(--muted-soft)" strokeWidth="1.2" strokeDasharray="4 4" />
-      <path d={areaPath} fill="url(#evosprigMonoArea)" />
-      <path d={selPath} stroke="var(--ink)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
-      {points.map((p, i) => {
-        const isFinalWin = i === points.length - 1 && improved;
-        return (
-          <g key={`${p.label}-${i}`}>
-            <circle
-              cx={xAt(i)}
-              cy={yAt(p.score)}
-              r={isFinalWin ? 4.5 : 3.4}
-              fill={isFinalWin ? 'var(--accent)' : 'var(--panel-bg)'}
-              stroke={isFinalWin ? 'var(--panel-bg)' : 'var(--ink)'}
-              strokeWidth={isFinalWin ? 2 : 1.8}
-            />
-            <text
-              x={xAt(i)}
-              y={Math.max(13, yAt(p.score) - 10)}
-              textAnchor="middle"
-              fill={isFinalWin ? 'var(--accent)' : 'var(--ink)'}
-              fontSize="10.5"
-              fontWeight={isFinalWin ? '700' : '600'}
-              fontFamily="var(--font-code)"
-            >
-              {p.score.toFixed(2)}
-            </text>
-            <text x={xAt(i)} y={h - 7} textAnchor="middle" fill="var(--muted)" fontSize="10.5" fontFamily="var(--font-sans)">
-              {p.label}
-            </text>
+    <div className="evo-chart-wrap">
+      <div className="evo-chart-legend">
+        <span className="evo-legend-item">
+          <i className="evo-legend-line is-best" />
+          {say(lang, '最优得分上升线', 'Best-so-far curve')}
+        </span>
+        {hasTrialDip && (
+          <span className="evo-legend-item">
+            <i className="evo-legend-dot is-trial" />
+            {say(lang, '单轮候选', 'Candidate trial')}
+          </span>
+        )}
+        <span className="evo-legend-item">
+          <i className="evo-legend-dash" />
+          {say(lang, `基线 ${baselineRef.toFixed(2)}`, `Baseline ${baselineRef.toFixed(2)}`)}
+        </span>
+        {isLive && (
+          <span className="evo-live-pill">
+            <span className="step-dot step-running" />
+            {say(lang, '实时更新', 'Live')}
+          </span>
+        )}
+      </div>
+      <svg className="evo-chart" viewBox={`0 0 ${w} ${h}`} fill="none" role="img" aria-label={say(lang, '得分上升曲线', 'Score trajectory')}>
+        <defs>
+          <linearGradient id="evosprigMonoArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.1" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        {[1, 0.5, 0].map(tick => (
+          <g key={tick}>
+            <line x1={padL} y1={yAt(tick)} x2={w - padR} y2={yAt(tick)} stroke="var(--border)" strokeDasharray={tick === 0 ? undefined : '3 4'} />
+            <text x={padL - 8} y={yAt(tick) + 3.5} textAnchor="end" fill="var(--muted-soft)" fontSize="10" fontFamily="var(--font-code)">{tick.toFixed(1)}</text>
           </g>
-        );
-      })}
-    </svg>
+        ))}
+        <line x1={padL} y1={yAt(baselineRef)} x2={w - padR} y2={yAt(baselineRef)} stroke="var(--muted-soft)" strokeWidth="1.2" strokeDasharray="4 4" />
+        {areaPath && <path d={areaPath} fill="url(#evosprigMonoArea)" />}
+        {hasTrialDip && points.length > 1 && (
+          <path d={rawPath} stroke="var(--border-strong)" strokeWidth="1.25" strokeDasharray="2 3" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+        {points.length > 1 && (
+          <path d={bestPath} stroke="var(--ink)" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        )}
+        {points.map((p, i) => {
+          const isFinalWin = i === points.length - 1 && improved;
+          const showLabel = points.length <= 7 || i === 0 || i === points.length - 1 || p.best > (points[i - 1]?.best ?? -1) + 0.005;
+          return (
+            <g key={`${p.label}-${i}`}>
+              {hasTrialDip && Math.abs(p.best - p.score) > 0.005 && (
+                <circle cx={xAt(i)} cy={yAt(p.score)} r={2.6} fill="var(--panel-bg)" stroke="var(--muted-soft)" strokeWidth={1.3}>
+                  <title>{`${p.label} (${p.split ?? source}): ${p.score.toFixed(3)}`}</title>
+                </circle>
+              )}
+              <circle
+                cx={xAt(i)}
+                cy={yAt(p.best)}
+                r={isFinalWin ? 4.6 : 3.3}
+                fill={isFinalWin ? 'var(--accent)' : 'var(--panel-bg)'}
+                stroke={isFinalWin ? 'var(--panel-bg)' : 'var(--ink)'}
+                strokeWidth={isFinalWin ? 2 : 1.8}
+              >
+                <title>{`${p.label} · ${say(lang, '单轮', 'trial')} ${p.score.toFixed(3)} · ${say(lang, '最优', 'best')} ${p.best.toFixed(3)}`}</title>
+              </circle>
+              {showLabel && (
+                <text
+                  x={xAt(i)}
+                  y={Math.max(14, yAt(p.best) - 10)}
+                  textAnchor="middle"
+                  fill={isFinalWin ? 'var(--accent)' : 'var(--ink)'}
+                  fontSize="10.5"
+                  fontWeight={isFinalWin ? '700' : '600'}
+                  fontFamily="var(--font-code)"
+                >
+                  {p.best.toFixed(2)}
+                </text>
+              )}
+              <text x={xAt(i)} y={h - 8} textAnchor="middle" fill="var(--muted)" fontSize="10" fontFamily="var(--font-sans)">
+                {p.label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
 
-export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget }: Props) {
+export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, initialStudyId }: Props) {
   const nodes = useMemo(() => editableNodes(doc.spec.graph), [doc.spec.graph]);
   const [configOpen, setConfigOpen] = useState(false);
   const [suites, setSuites] = useState<SuiteInfo[]>([]);
@@ -301,7 +445,7 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget }: 
   const [structured, setStructured] = useState(false);
   const [spaceText, setSpaceText] = useState(json({ fields: {}, modules: {} }));
   const [mock, setMock] = useState(true);
-  const [activeId, setActiveId] = useState('');
+  const [activeId, setActiveId] = useState(initialStudyId ?? '');
   const [comparison, setComparison] = useState<{ split: string; data: Comparison } | null>(null);
   const [activeDiffKey, setActiveDiffKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -347,6 +491,10 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget }: 
   useEffect(() => {
     if (initialTarget && nodes.some(n => n.path === initialTarget)) chooseTarget(initialTarget);
   }, [initialTarget]);
+
+  useEffect(() => {
+    if (initialStudyId) setActiveId(initialStudyId);
+  }, [initialStudyId]);
 
   const scopeReady = !guided || module === 'model' || (!!targetNode?.harness && (module !== 'memory' || !!targetNode.harness.memory));
   const base = `/projects/${doc.id}`;
@@ -853,6 +1001,17 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget }: 
                     {!selected.result.gate.passed && selected.result.gate.reasons?.length > 0 && (
                       <p className="hint opt-gate-reason">{selected.result.gate.reasons.join(' · ')}</p>
                     )}
+                  </>
+                ) : (selected.events ?? []).some(e => e.type === 'evaluation.completed') ? (
+                  <>
+                    <ScoreTrajectoryChart study={selected} studies={studies} lang={lang} />
+                    <p className="hint">
+                      {say(
+                        lang,
+                        `已完成 ${(selected.events ?? []).filter(e => e.type === 'evaluation.completed').length} 次评估，正在持续搜索更高分候选…`,
+                        `${(selected.events ?? []).filter(e => e.type === 'evaluation.completed').length} evaluations recorded; continuing search…`
+                      )}
+                    </p>
                   </>
                 ) : (
                   <p className="hint">{say(lang, '正在评估候选版本…', 'Evaluating candidates…')}</p>
