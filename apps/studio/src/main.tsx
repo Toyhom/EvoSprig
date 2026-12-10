@@ -6,7 +6,7 @@ import { ServicesPanel } from "./services-panel";
 import { version as studioVersion } from '../package.json';
 import { AgentSettings } from './agent-settings';
 import { DebugPanel } from './debug-panel';
-import type {DebugTarget} from './run-steps';
+import { executionSteps, type DebugTarget } from './run-steps';
 import { ComfyImport } from './comfy-import';
 import { RenderGraph } from './render-graph';
 import { edgeTypes } from './workflow-edge';
@@ -18,11 +18,12 @@ import '@xyflow/react/dist/style.css';
 import './style.css';
 import './workspace-settings.css';
 import './workbench.css';
-import { orderedNodes, starter, nodeTemplate, initialInput, type Document, type NodeSpec, type NodeKind, type Spec, type Run } from './types';
+import { orderedNodes, starter, nodeTemplate, initialInput, type Document, type NodeEvolutionBadge, type NodeRunBadge, type NodeSpec, type NodeKind, type Spec, type Run } from './types';
 import { arrange, canvasView, childGraphs, cleanGroups, graphAt, graphEdges, layoutKey, leaves, pathKey, withGraph, type CanvasState, type FlowNode } from './canvas';
 import { useDraftGuard } from './draft-guard';
-import { Icon, FitWorkflowView, nodeTypes, type IconName } from './studio-ui';
-import { OutputMediaStage } from './media-preview';
+import { BrandLogo, Icon, FitWorkflowView, nodeTypes, type IconName } from './studio-ui';
+import { NodeInspectorRun } from './node-inspector-run';
+import { primaryScores, type Study } from './improve-panel';
 import { ResourcesPanel, MemoryPanel, RunsPanel, RunDetails, ImprovePanel, VersionsPanel } from './panels';
 
 type Tab = 'canvas'|'spec'|'code'|'resources'|'runs'|'memory'|'knowledge'|'improve'|'versions';
@@ -67,6 +68,7 @@ function App() {
   const [lang, setLang] = useState<'zh' | 'en'>(() => { try { return localStorage.getItem('evosprig.language') === 'zh' ? 'zh' : 'en'; } catch { return 'en'; } }); const t = words[lang];
   const [theme, setTheme] = useState<'light' | 'dark'>(() => { try { return localStorage.getItem('evosprig.theme') === 'dark' ? 'dark' : 'light'; } catch { return 'light'; } });
   const [improveTarget, setImproveTarget] = useState<string>('');
+  const [improveStudyId, setImproveStudyId] = useState<string>('');
   useEffect(() => { document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'; try { localStorage.setItem('evosprig.language', lang); } catch { /* Storage can be disabled by the browser. */ } }, [lang]);
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem('evosprig.theme', theme); } catch { /* Storage can be disabled by the browser. */ } }, [theme]);
   const [token, setToken] = useState('');
@@ -89,8 +91,11 @@ function App() {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const [inspectorTab, setInspectorTab] = useState<'settings' | 'output'>('settings');
-  const [latestRun, setLatestRun] = useState<Run | null>(null);
+  const [projectRuns, setProjectRuns] = useState<Run[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [activeStepId, setActiveStepId] = useState<string | null>(null);
   const [loadingLatestRun, setLoadingLatestRun] = useState(false);
+  const [projectStudies, setProjectStudies] = useState<Study[]>([]);
   useEffect(() => {
     if (!moreOpen) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -124,22 +129,120 @@ function App() {
   const debugNodes=Array.from(new Set([...nodes.filter(n=>n.selected).map(n=>n.id),...groupSelection.flatMap(id=>leaves(id,groups)),...(selected?[selected]:[])]));
   const setGroups=(next:typeof groups)=>{setCanvas(state=>({...state,groups:{...state.groups,[pathKey(graphPath)]:next}}));setDirty(true);};
   const view=useMemo(()=>canvasView(nodes,edges,groups,lang,id=>setGroups(groups.map(g=>g.id===id?{...g,collapsed:!g.collapsed}:g)),(id,path)=>navigate([...graphPath,id,...path])),[nodes,edges,groups,lang,graphPath,doc,busy]);
+  const availableRuns = useMemo(() => {
+    const merged: Run[] = [];
+    const seen = new Set<string>();
+    if (result) {
+      merged.push(result);
+      seen.add(result.run_id);
+    }
+    for (const item of projectRuns) {
+      if (!seen.has(item.run_id)) {
+        merged.push(item);
+        seen.add(item.run_id);
+      }
+    }
+    return merged;
+  }, [result, projectRuns]);
+
+  const previewRun = useMemo(() => {
+    if (selectedRunId) {
+      const hit = availableRuns.find(r => r.run_id === selectedRunId);
+      if (hit) return hit;
+    }
+    return result ?? projectRuns[0] ?? null;
+  }, [selectedRunId, availableRuns, result, projectRuns]);
+
+  const nodeRunStates = useMemo(() => {
+    const map: Record<string, NodeRunBadge> = {};
+    if (!previewRun) return map;
+    const steps = executionSteps(previewRun);
+    const prefixParts = graphPath.filter(p => p !== 'body' && p !== 'branches');
+    const currentPrefix = ['graph', ...prefixParts].join('/');
+    const skippedIds = new Set(
+      (previewRun.events ?? [])
+        .filter(e => e.type === 'node.skipped' && typeof e.node_id === 'string')
+        .map(e => String(e.node_id))
+    );
+    for (const node of nodes) {
+      const exactId = `${currentPrefix}/${node.id}`;
+      const exact = steps.find(s => s.id === exactId);
+      const fallback = exact ?? steps.filter(s => s.id.endsWith(`/${node.id}`)).at(-1);
+      if (fallback) {
+        const dur = fallback.started && fallback.finished
+          ? Math.max(0, (Date.parse(fallback.finished) - Date.parse(fallback.started)) / 1000)
+          : undefined;
+        map[node.id] = {
+          status: fallback.status,
+          durationSeconds: Number.isFinite(dur) ? dur : undefined,
+          stepId: fallback.id,
+        };
+      } else if (skippedIds.has(exactId)) {
+        map[node.id] = { status: 'skipped', stepId: exactId };
+      }
+    }
+    return map;
+  }, [previewRun, nodes, graphPath]);
+
+  const { projectEvolutionBadge, nodeEvolutionBadges } = useMemo(() => {
+    const byNode: Record<string, NodeEvolutionBadge> = {};
+    let bestProject: NodeEvolutionBadge | null = null;
+    for (const study of projectStudies) {
+      if (study.status !== 'completed') continue;
+      const scores = primaryScores(study);
+      if (!scores) continue;
+      const targetNode = study.config?.target?.node;
+      const badge: NodeEvolutionBadge = {
+        baseline: scores.baseline,
+        selected: scores.selected,
+        studyId: study.id,
+        targetNode,
+      };
+      if (!bestProject || (badge.selected > badge.baseline && bestProject.selected <= bestProject.baseline)) {
+        bestProject = badge;
+      }
+      if (targetNode && !byNode[targetNode]) {
+        byNode[targetNode] = badge;
+      }
+    }
+    return { projectEvolutionBadge: bestProject, nodeEvolutionBadges: byNode };
+  }, [projectStudies]);
+
+  const openEvolutionStudy = (studyId: string) => {
+    setImproveStudyId(studyId);
+    void chooseTab('improve');
+  };
+
   const displayNodes=view.nodes.map(n=>{
     const config=n.type==='workflow'?n.data.config as NodeSpec:undefined;
     const promptPreview=typeof config?.instructions==='object'?doc?.resources?.[config.instructions.resource]:undefined;
     const nodePath=(id:string)=>'/'+pathKey(graphPath)+'/nodes/'+id;
+    const onQuickInspect=(id:string)=>{
+      const actual=nodes.find(item=>item.id===id);
+      if(actual)select(actual);
+      setActiveStepId(null);
+      setCanvasFocus(false);setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setInspectorTab('output');
+    };
     const onQuickDebug=(id:string)=>{
       const actual=nodes.find(item=>item.id===id);
       if(actual)select(actual);
-      setCanvasFocus(false);setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setDebugOpen(true);
+      setCanvasFocus(false);setInspectorTab('settings');setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setDebugOpen(true);
     };
     const onQuickImprove=(id:string)=>{
       setImproveTarget(nodePath(id));
+      setImproveStudyId('');
       void chooseTab('improve');
     };
-    return {...n,data:{...n.data,busy,promptPreview,toolPlugins:doc?.spec.tools,onQuickDebug,onQuickImprove},...(n.type==='groupCard'?{selected:groupSelection.includes(n.id)}:{})};
+    const runState=n.type==='workflow'?nodeRunStates[n.id]:undefined;
+    const evolutionBadge=n.type==='workflow'?nodeEvolutionBadges[nodePath(n.id)]:undefined;
+    return {...n,data:{...n.data,busy,promptPreview,toolPlugins:doc?.spec.tools,runState,evolutionBadge,onQuickInspect,onQuickDebug,onQuickImprove,onOpenEvolution:openEvolutionStudy},...(n.type==='groupCard'?{selected:groupSelection.includes(n.id)}:{})};
   });
-  const displayEdges=useMemo(()=>view.edges.map(edge=>runId?{...edge,animated:true,data:{...edge.data,active:true}}:edge),[view.edges,runId]);
+  const displayEdges=useMemo(()=>view.edges.map(edge=>{
+    if (runId) return {...edge,animated:true,data:{...edge.data,active:true}};
+    const srcDone=nodeRunStates[edge.source]?.status==='succeeded';
+    const dstDone=nodeRunStates[edge.target]?.status==='succeeded'||nodeRunStates[edge.target]?.status==='running';
+    return srcDone&&dstDone?{...edge,style:{...(edge.style??{}),stroke:'var(--ink-secondary)'}}:edge;
+  }),[view.edges,runId,nodeRunStates]);
   const currentLayout=()=>({...doc?.layout,...Object.fromEntries(nodes.map(n=>[layoutKey(graphPath,n.id),n.position]))});
   const loadGraph=(spec:Spec,path:string[],layout:Document['layout'])=>{
     setDebugSource(undefined);
@@ -344,7 +447,37 @@ function App() {
     setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setNewNodeName('');setSelected(id);setNodeText(JSON.stringify(config,null,2));setNodeDraftDirty(false);setWorkflowSettings(false);setCanvasFit(n=>n+1);
     mutate();
   };
-  const select = (node: FlowNode) => { setWorkspaceLayout(p=>({...p,inspectorVisible:true})); setInspectorTab('settings'); setWorkflowSettings(false); if (node.id === selected || !commitNodeDraft()) return; setDebugSource(undefined);setSelectedEdge(null);setSelected(node.id); setNodeText(JSON.stringify(node.data.config, null, 2)); };
+  const select = (node: FlowNode) => {
+    setWorkspaceLayout(p=>({...p,inspectorVisible:true}));
+    setWorkflowSettings(false);
+    setActiveStepId(null);
+    if (node.id === selected || !commitNodeDraft()) return;
+    setDebugSource(undefined);setSelectedEdge(null);setSelected(node.id); setNodeText(JSON.stringify(node.data.config, null, 2));
+  };
+  const selectStepFromRun = (stepId: string) => {
+    setActiveStepId(stepId);
+    const prefixParts = graphPath.filter(p => p !== 'body' && p !== 'branches');
+    const prefix = ['graph', ...prefixParts].join('/') + '/';
+    let candidateNodeId: string | null = null;
+    if (stepId.startsWith(prefix)) {
+      const rest = stepId.slice(prefix.length).split('/')[0];
+      if (nodes.some(n => n.id === rest)) candidateNodeId = rest;
+    }
+    if (!candidateNodeId) {
+      const leaf = stepId.split('/').pop() ?? '';
+      if (nodes.some(n => n.id === leaf)) candidateNodeId = leaf;
+    }
+    if (candidateNodeId) {
+      const actual = nodes.find(n => n.id === candidateNodeId);
+      if (actual && (actual.id === selected || commitNodeDraft())) {
+        setDebugSource(undefined);
+        setSelectedEdge(null);
+        setSelected(actual.id);
+        setNodeText(JSON.stringify(actual.data.config, null, 2));
+        setNodes(items => items.map(n => ({ ...n, selected: n.id === actual.id })));
+      }
+    }
+  };
   const applyNode = (config: NodeSpec) => { setNodes(items => items.map(item => item.id === selected ? { ...item,
     data: { label: `${item.id} · ${config.type}`, config } } : item)); setNodeText(JSON.stringify(config, null, 2)); setNodeDraftDirty(false); mutate(); };
   const active = nodes.find(node => node.id === selected);
@@ -368,7 +501,8 @@ function App() {
     runStarting.current = true;
     setBusy(true);
     try {
-      setResult(null); const started = await (await api(`/projects/${doc.id}/runs`, { method: 'POST',
+      setResult(null); setSelectedRunId(null); setActiveStepId(null);
+      const started = await (await api(`/projects/${doc.id}/runs`, { method: 'POST',
         body: JSON.stringify({ input: JSON.parse(input), revision: doc.revision, mock, allow_writes:allowWrites, ...(versionId?{version_id:versionId}:{use_release:useRelease}) }) })).json();
       setStatus('running');await watchRun(started.run_id);
     } catch (e) { error(e); } finally { runStarting.current = false; setBusy(false); }
@@ -397,25 +531,52 @@ function App() {
     } catch (e) { error(e); } finally { setBusy(false); }
   };
 
-  useEffect(() => { setLatestRun(null); }, [doc?.id]);
   useEffect(() => {
-    if (inspectorTab !== 'output' || !doc || result) return;
+    setProjectRuns([]);
+    setSelectedRunId(null);
+    setActiveStepId(null);
+    setProjectStudies([]);
+    setImproveStudyId('');
+  }, [doc?.id]);
+
+  useEffect(() => {
+    if (!doc) return;
     let activeFetch = true;
     setLoadingLatestRun(true);
-    api(`/projects/${doc.id}/runs`)
+    api(`/projects/${doc.id}/runs?summary=false`)
       .then(r => r.json())
-      .then((items: Run[]) => { if (activeFetch) setLatestRun(Array.isArray(items) && items.length ? items[0] : null); })
-      .catch(() => { if (activeFetch) setLatestRun(null); })
-      .finally(() => { if (activeFetch) setLoadingLatestRun(false); });
+      .then((items: Run[]) => {
+        if (activeFetch) setProjectRuns(Array.isArray(items) ? items : []);
+      })
+      .catch(() => {
+        if (activeFetch) setProjectRuns([]);
+      })
+      .finally(() => {
+        if (activeFetch) setLoadingLatestRun(false);
+      });
     return () => { activeFetch = false; };
-  }, [inspectorTab, doc?.id, result, api]);
-  const previewRun = result ?? latestRun;
+  }, [doc?.id, runId === null ? result?.run_id : '', api]);
+
+  useEffect(() => {
+    if (!doc || tab !== 'canvas') return;
+    let activeFetch = true;
+    api(`/projects/${doc.id}/studies`)
+      .then(r => r.json())
+      .then((items: Study[]) => {
+        if (activeFetch) setProjectStudies(Array.isArray(items) ? items : []);
+      })
+      .catch(() => {
+        if (activeFetch) setProjectStudies([]);
+      });
+    return () => { activeFetch = false; };
+  }, [doc?.id, tab, api]);
+
   const isSecondaryTab = (SECONDARY_TABS as readonly string[]).includes(tab);
 
   return <div style={sizing.style} className={`app${!workspaceLayout.sidebarVisible?' sidebar-collapsed':''}${!workspaceLayout.inspectorVisible?' inspector-collapsed':''}${!workspaceLayout.resultsVisible?' results-collapsed':''}${sidebarOpen?' sidebar-open':''}${canvasFocus&&tab==='canvas'?' canvas-focus':''}`}>
     <button className="sidebar-scrim" tabIndex={-1} aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}/>
     <aside ref={sidebarRef} id="project-navigation" className="sidebar" aria-label={lang==='zh'?'项目导航':'Project navigation'}>
-      <div className="brand"><span className="brand-mark"><svg width="20" height="24" viewBox="0 0 36 46" fill="none" aria-hidden="true"><path d="M18 42V18M18 30C4 30 3 20 4 13c12 0 16 6 14 17ZM18 21C31 21 34 10 31 3c-12 2-15 8-13 18Z" stroke="currentColor" strokeWidth="3" strokeLinejoin="round"/></svg></span><span>EvoSprig</span><span className="brand-edition">Studio</span><button className="mobile-close icon-button" aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}><Icon name="close"/></button></div>
+      <div className="brand"><span className="brand-mark"><BrandLogo size={24}/></span><span>EvoSprig</span><span className="brand-edition">Studio</span><button className="mobile-close icon-button" aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}><Icon name="close"/></button></div>
       <div className="workspace-name"><span className="workspace-avatar">E</span><div><strong>{lang==='zh'?'我的工作空间':'My workspace'}</strong><small>{lang==='zh'?'本地项目':'Local projects'}</small></div></div>
       <div className="project-create"><input className="new-project-name" aria-label="New project name" placeholder={lang==='zh'?'新工程名称（可选）':'New project name (optional)'} value={projectName} onChange={e=>setProjectName(e.target.value)}/><button className="new-project primary" title={t.create} aria-label={'＋ '+t.create} disabled={!!runId || busy} onClick={() => replaceProject(async () => {
         try { const id = projectName.trim() || `agent-${Date.now().toString(36)}`; if(!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id))throw Error(lang==='zh'?'工程名需以英文字母开头。':'Start the project name with a letter.');setProjectName(''); setProjectQuery(''); load(await (await api('/projects', { method: 'POST', body: JSON.stringify({ spec: starter(id) }) })).json()); await refresh(); }
@@ -460,7 +621,7 @@ function App() {
         :tab==='knowledge'?<section className="panel knowledge-page"><DocumentsPanel key={doc.id} project={doc.id} api={api} lang={lang} onError={error}/></section>
         :tab==='memory'?<MemoryPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error}/>
         :tab==='runs'?<RunsPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} onDebug={debugStep} debugDisabled={busy||!!runId}/>
-        :tab==='improve'?<ImprovePanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} dirty={dirty || nodeDraftDirty} initialTarget={improveTarget}/>
+        :tab==='improve'?<ImprovePanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} dirty={dirty || nodeDraftDirty} initialTarget={improveTarget} initialStudyId={improveStudyId}/>
         :tab==='versions'?<VersionsPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} onExport={exportProject} onRun={run}/>
         :<div className="editor" inert={busy} aria-busy={busy}>
           <section className="workspace">
@@ -470,6 +631,17 @@ function App() {
                 <div className="canvas-hud-left">
                   <div className="canvas-breadcrumb"><button disabled={busy} onClick={()=>navigate([])}>{lang==='zh'?'工作流':'Workflow'}</button>{graphPath.map((part,i)=>part==='body'||part==='branches'||graphPath[i+1]==='branches'?null:<button key={i} disabled={busy} onClick={()=>navigate(graphPath.slice(0,i+(graphPath[i+1]==='body'?2:1)))}><Icon name="arrow" size={12}/>{part}</button>)}</div>
                   <div className="canvas-summary">{nodes.length} {lang==='zh'?'节点':'nodes'} · {edges.length} {lang==='zh'?'连接':'edges'}</div>
+                  {projectEvolutionBadge && (
+                    <button
+                      type="button"
+                      className={`canvas-evo-pill${projectEvolutionBadge.selected > projectEvolutionBadge.baseline ? ' is-gain' : ''}`}
+                      title={lang==='zh'?'查看自进化分数上升曲线与 Diff':'View self-evolution score trajectory & diff'}
+                      onClick={() => openEvolutionStudy(projectEvolutionBadge.studyId)}
+                    >
+                      <Icon name="chart" size={12} />
+                      <span>{projectEvolutionBadge.baseline.toFixed(2)} → {projectEvolutionBadge.selected.toFixed(2)}</span>
+                    </button>
+                  )}
                 </div>
                 <div className="canvas-view-actions"><button className="canvas-icon-action" title={lang==='zh'?'工作流设置':'Workflow settings'} aria-label="Workflow settings" aria-pressed={workflowSettings} onClick={()=>{if(commitNodeDraft()){setWorkspaceLayout(p=>({...p,inspectorVisible:true}));setInspectorTab('settings');setWorkflowSettings(v=>!v);setSelected(null);}}}><Icon name="settings" size={13}/><span>{lang==='zh'?'工作流设置':'Workflow settings'}</span></button><button className="canvas-icon-action" title={lang==='zh'?'专注画布':'Focus canvas'} aria-label={lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')} aria-pressed={canvasFocus} onClick={()=>setCanvasFocus(value=>!value)}><Icon name={canvasFocus?"collapse":"expand"} size={13}/><span>{lang==='zh'?(canvasFocus?'退出专注':'专注画布'):(canvasFocus?'Exit focus':'Focus canvas')}</span></button></div>
               </div>
@@ -477,23 +649,32 @@ function App() {
               : tab === 'spec' ? <textarea className="source-editor" aria-label="AgentSpec JSON" value={specText} onChange={e => { setSpecText(e.target.value); mutate(); }} spellCheck={false}/>
                 : <pre className="source-editor code-view">{dirty ? `${t.runHint}\n\n` : ''}{code}</pre>}
           </section>
-          <ResizeHandle className="inspector-resizer" label={lang==='zh'?'调整节点设置宽度':'Resize node inspector'} controls="node-inspector" value={sizing.inspector} min={280} max={sizing.inspectorMax} reverse onChange={inspector=>setWorkspaceLayout(p=>({...p,inspector}))} onReset={()=>setWorkspaceLayout(p=>({...p,inspector:370}))}/><aside className="inspector" id="node-inspector" aria-label={t.node}><div className="inspector-design"><div className="inspector-heading"><div className="inspector-mode-tabs" role="tablist" aria-label={lang==='zh'?'右侧面板':'Inspector panels'}><button type="button" role="tab" aria-selected={inspectorTab==='settings'} className={inspectorTab==='settings'?'active':''} onClick={()=>setInspectorTab('settings')}><Icon name="settings" size={13}/><span>{t.node}</span></button><button type="button" role="tab" aria-selected={inspectorTab==='output'} className={inspectorTab==='output'?'active':''} onClick={()=>setInspectorTab('output')}><Icon name="film" size={13}/><span>{lang==='zh'?'输出预览':'Output'}</span>{previewRun&&<i className="tab-live-dot" aria-hidden="true"/>}</button></div><button className="icon-button" aria-label={lang==='zh'?'收起节点设置':'Hide node inspector'} onClick={()=>setWorkspaceLayout(p=>({...p,inspectorVisible:false}))}><Icon name="close" size={14}/></button></div>
-            {inspectorTab === 'output' ? <div className="inspector-output">
-              {loadingLatestRun && !previewRun ? <p className="hint">{lang==='zh'?'正在加载最新输出…':'Loading latest output…'}</p>
-              : !previewRun ? <div className="inspector-empty"><span className="empty-symbol"><Icon name="film" size={20}/></span><strong>{lang==='zh'?'暂无运行输出':'No output yet'}</strong><p>{lang==='zh'?'运行工作流后，在此直接预览视频、分镜画面与结构化结果。':'Run the workflow to preview video, frames and structured output here.'}</p><button type="button" className="primary" disabled={busy || dirty || nodeDraftDirty || !!runId} onClick={()=>run()}><Icon name="play" size={13}/>{t.run}</button></div>
-              : <>
-                <div className="output-stage-header">
-                  <span className={`status-badge status-${previewRun.status}`}>{previewRun.status}</span>
-                  <span className="output-run-id">{previewRun.run_id.slice(0, 12)}</span>
-                  <button type="button" className="output-rerun" disabled={busy || dirty || nodeDraftDirty || !!runId} onClick={()=>run()}><Icon name="play" size={12}/>{t.run}</button>
-                </div>
-                <OutputMediaStage value={{ output: previewRun.output, events: previewRun.events, waiting: previewRun.waiting }} lang={lang}/>
-                {previewRun.output != null && <div className="output-summary-card">
-                  <div className="output-summary-head"><span>{lang==='zh'?'结构化输出':'Structured output'}</span></div>
-                  <pre className="json-block">{typeof previewRun.output === 'string' ? previewRun.output : JSON.stringify(previewRun.output, null, 2)}</pre>
-                </div>}
-              </>}
-            </div> : <>
+          <ResizeHandle className="inspector-resizer" label={lang==='zh'?'调整节点设置宽度':'Resize node inspector'} controls="node-inspector" value={sizing.inspector} min={280} max={sizing.inspectorMax} reverse onChange={inspector=>setWorkspaceLayout(p=>({...p,inspector}))} onReset={()=>setWorkspaceLayout(p=>({...p,inspector:370}))}/><aside className="inspector" id="node-inspector" aria-label={t.node}><div className="inspector-design"><div className="inspector-heading"><div className="inspector-mode-tabs" role="tablist" aria-label={lang==='zh'?'右侧面板':'Inspector panels'}><button type="button" role="tab" aria-selected={inspectorTab==='settings'} className={inspectorTab==='settings'?'active':''} onClick={()=>setInspectorTab('settings')}><Icon name="settings" size={13}/><span>{t.node}</span></button><button type="button" role="tab" aria-selected={inspectorTab==='output'} className={inspectorTab==='output'?'active':''} onClick={()=>setInspectorTab('output')}><Icon name="scan" size={13}/><span>{lang==='zh'?'调试检视':'Inspect'}</span>{previewRun&&<i className={`tab-live-dot status-${previewRun.status}`} aria-hidden="true"/>}</button></div><button className="icon-button" aria-label={lang==='zh'?'收起节点设置':'Hide node inspector'} onClick={()=>setWorkspaceLayout(p=>({...p,inspectorVisible:false}))}><Icon name="close" size={14}/></button></div>
+            {inspectorTab === 'output' ? (
+              <NodeInspectorRun
+                run={previewRun}
+                runs={availableRuns}
+                loading={loadingLatestRun}
+                selectedNodeId={selected}
+                selectedNodeConfig={active?.data.config}
+                graphPath={graphPath}
+                activeStepId={activeStepId}
+                api={api}
+                lang={lang}
+                busy={busy}
+                dirty={dirty || nodeDraftDirty}
+                running={!!runId}
+                onSelectRun={id => { setSelectedRunId(id); setActiveStepId(null); }}
+                onSelectStep={selectStepFromRun}
+                onRun={() => run()}
+                onDebug={debugStep}
+                onImprove={nodeId => {
+                  setImproveTarget('/' + pathKey(graphPath) + '/nodes/' + nodeId);
+                  setImproveStudyId('');
+                  void chooseTab('improve');
+                }}
+              />
+            ) : <>
             {workflowSettings&&<WorkflowFields key={`${doc.id}:${pathKey(graphPath)}`} spec={currentSpec()} graph={graphAt(currentSpec(),graphPath)} lang={lang} onChange={spec=>{setDoc({...doc,spec});mutate();}} onGraph={graph=>{setDoc({...doc,spec:withGraph(currentSpec(),graphPath,graph)});mutate();}}/>}{debugOpen&&debugNodes.length>0&&<DebugPanel key={`${doc.id}:${doc.revision}:${pathKey(graphPath)}:${debugNodes.join()}:${debugSource?.runId??''}:${debugSource?.source_prefix??''}`} doc={doc} nodes={debugNodes} path={graphPath} api={api} lang={lang} initialInput={(()=>{try{return JSON.parse(input);}catch{return {};}})()} sourceRunId={result?.run_id} initialSource={debugSource} mock={mock} allowWrites={allowWrites} disabled={dirty||nodeDraftDirty||!!runId} onStart={id=>{setWorkspaceLayout(p=>({...p,resultsVisible:true}));setResult(null);watchRun(id);}} onClose={()=>setDebugOpen(false)}/>}
             {groupSelection.length===1&&groups.filter(g=>g.id===groupSelection[0]).map(group=><div className="group-settings" key={group.id}><label>{lang==='zh'?'分组名称':'Group name'}<input aria-label="Group name" value={group.label} maxLength={80} onChange={e=>setGroups(groups.map(g=>g.id===group.id?{...g,label:e.target.value}:g))}/></label><button onClick={()=>setGroups(groups.map(g=>g.id===group.id?{...g,collapsed:!g.collapsed}:g))}>{group.collapsed?(lang==='zh'?'展开分组':'Expand group'):(lang==='zh'?'折叠分组':'Collapse group')}</button><label>{lang==='zh'?'分组布局':'Group layout'}<select aria-label="Group layout" value={group.direction??'DOWN'} onChange={e=>setGroups(groups.map(g=>g.id===group.id?{...g,direction:e.target.value as 'RIGHT'|'DOWN'}:g))}><option value="DOWN">{lang==='zh'?'纵向':'Vertical'}</option><option value="RIGHT">{lang==='zh'?'横向':'Horizontal'}</option></select></label><button onClick={()=>ungroup(group.id)}>{lang==='zh'?'取消分组':'Ungroup'}</button></div>)}
             {selectedEdge&&<label>{lang==='zh'?'分支条件':'Branch condition'}<select aria-label="Edge condition" value={typeof edges.find(edge=>edge.id===selectedEdge)?.data?.when==='boolean'?String(edges.find(edge=>edge.id===selectedEdge)?.data?.when):'always'} onChange={e=>{const value=e.target.value;setEdges(items=>items.map(edge=>edge.id===selectedEdge?{...edge,data:{when:value==='always'?undefined:value==='true'},label:value==='always'?undefined:value}:edge));mutate();}}><option value="always">{lang==='zh'?'始终执行':'Always'}</option><option value="true">true</option><option value="false">false</option></select></label>}
@@ -515,7 +696,7 @@ function App() {
             <label className="check"><input type="checkbox" checked={allowWrites} onChange={e=>setAllowWrites(e.target.checked)}/>{lang==='zh'?'允许已配置的写入工具':'Allow configured write tools'}</label>
             <label className="check"><input type="checkbox" checked={useRelease} onChange={e=>setUseRelease(e.target.checked)}/>{lang==='zh'?'运行发布版本':'Run active release'}</label>
             {(dirty || nodeDraftDirty) && <p className="hint">{t.runHint}</p>}</section><div className="run-output">{!result&&<p className="results-placeholder">{lang==='zh'?'点击运行查看输出与节点步骤。':'Run to inspect outputs and steps.'}</p>}
-          {result && <RunDetails key={result.run_id} run={result} api={api} lang={lang} onError={error} onRefresh={()=>watchRun(result.run_id)} onDebug={debugStep} debugDisabled={busy||!!runId}/> }
+          {result && <RunDetails key={result.run_id} run={result} api={api} lang={lang} onError={error} onRefresh={()=>watchRun(result.run_id)} onDebug={debugStep} debugDisabled={busy||!!runId} onSelectStep={selectStepFromRun} activeStepId={activeStepId}/> }
         </div></div></section>
       </>}
       <footer role="status"><span className="status-message"><span className="dot"/>{status}</span><span className="footer-meta">EvoSprig Studio</span></footer>

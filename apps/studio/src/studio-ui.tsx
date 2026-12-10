@@ -9,7 +9,7 @@ import {
   CheckCircle2, ChevronDown,
 } from 'lucide-react';
 import { childGraphs, nodeSize, type Group } from './canvas';
-import type { Lang, NodeKind, NodeSpec } from './types';
+import type { Lang, NodeEvolutionBadge, NodeKind, NodeRunBadge, NodeSpec } from './types';
 
 export type IconName =
   | 'image' | 'grid' | 'folder' | 'search' | 'plus' | 'upload' | 'download' | 'code' | 'file'
@@ -76,6 +76,25 @@ export function Icon({ name, size = 15 }: { name: IconName; size?: number }) {
   return <Component size={size} strokeWidth={1.75} aria-hidden="true" className="icon" />;
 }
 
+export function BrandLogo({ size = 24 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" fill="none" aria-hidden="true" className="brand-logo-svg">
+      <path
+        d="M36.71 46.73 C33.03 49.82 29.37 52.92 26.22 56.58 C24.50 58.58 22.86 60.69 21.51 62.95 C17.58 69.49 16.69 77.12 26.38 77.96 C36.21 78.82 54.32 71.29 57.26 60.88 C57.98 58.32 57.05 56.54 56.61 54.12 C57.20 54.61 58.06 54.63 58.74 54.98 C60.62 55.96 62.31 57.54 63.20 59.48 C65.92 65.43 62.34 72.25 58.49 76.76 C50.07 86.67 33.31 93.91 20.39 91.20 C3.85 87.73 1.24 70.71 10.59 58.43 C15.58 51.87 23.39 47.29 31.67 46.67 C33.34 46.54 35.03 46.86 36.71 46.73 Z"
+        fill="var(--ink)"
+      />
+      <path
+        d="M95.14 8.48 C93.20 13.21 91.23 17.71 87.71 21.53 C80.98 28.83 70.58 30.78 61.97 35.02 C52.61 39.63 44.11 45.40 36.28 52.13 C39.99 42.56 45.01 29.64 52.04 22.11 C62.33 11.07 80.97 9.03 95.14 8.48 Z"
+        fill="var(--brand-leaf-primary)"
+      />
+      <path
+        d="M86.90 32.94 C85.18 36.83 83.51 40.49 80.32 43.42 C74.26 48.99 62.39 49.53 54.54 51.77 C46.17 54.16 38.51 57.74 31.16 62.37 C42.06 51.75 56.91 40.59 71.50 35.88 C76.55 34.25 81.64 33.49 86.90 32.94 Z"
+        fill="var(--brand-leaf-secondary)"
+      />
+    </svg>
+  );
+}
+
 const labels: Record<NodeKind, [string, string]> = {
   code: ['代码', 'Code'], model: ['模型', 'Model'], agent: ['智能体', 'Agent'], tool: ['工具', 'Tool'],
   condition: ['条件', 'Condition'], transform: ['转换', 'Transform'], join: ['汇合', 'Join'],
@@ -95,9 +114,13 @@ export type WorkflowData = {
   busy?: boolean;
   promptPreview?: string;
   toolPlugins?: Record<string, { plugin: string }>;
+  runState?: NodeRunBadge;
+  evolutionBadge?: NodeEvolutionBadge;
   onOpen?: (path: string[]) => void;
+  onQuickInspect?: (id: string) => void;
   onQuickDebug?: (id: string) => void;
   onQuickImprove?: (id: string) => void;
+  onOpenEvolution?: (studyId: string) => void;
 };
 
 export type WorkflowFlowNode = Node<WorkflowData>;
@@ -158,9 +181,29 @@ export function WorkflowNode({ id, data, selected }: NodeProps<WorkflowFlowNode>
     : isText ? (roleIcon === 'tool' ? icons[config.type] : roleIcon)
     : icons[config.type] ?? 'settings';
 
+  const runState = data.runState;
+  const evolutionBadge = data.evolutionBadge;
+  const runDur = runState?.durationSeconds !== undefined
+    ? (runState.durationSeconds < 0.05 ? '<0.1s' : `${runState.durationSeconds.toFixed(1)}s`)
+    : '';
+
   return (
-    <div style={nodeSize(config)} className={`workflow-node kind-${config.type}${vertical ? ' vertical-node' : ''}${selected ? ' is-selected' : ''}`}>
-      <NodeToolbar isVisible={Boolean(selected && (data.onQuickDebug || (canImprove && data.onQuickImprove)))} position={Position.Top} align="end" offset={6} className="node-context-bar">
+    <div style={nodeSize(config)} className={`workflow-node kind-${config.type}${vertical ? ' vertical-node' : ''}${selected ? ' is-selected' : ''}${runState ? ` is-run-${runState.status}` : ''}`}>
+      <NodeToolbar isVisible={Boolean(selected && (data.onQuickInspect || data.onQuickDebug || (canImprove && data.onQuickImprove)))} position={Position.Top} align="end" offset={6} className="node-context-bar">
+        {data.onQuickInspect && (
+          <>
+            <button
+              type="button"
+              className="nodrag nopan node-ctx-btn"
+              disabled={data.busy}
+              onClick={event => { event.stopPropagation(); data.onQuickInspect?.(id); }}
+            >
+              <Icon name="scan" size={11} />
+              {say('检视 I/O', 'Inspect')}
+            </button>
+            <span className="node-ctx-sep" />
+          </>
+        )}
         {data.onQuickDebug && (
           <button
             type="button"
@@ -195,7 +238,14 @@ export function WorkflowNode({ id, data, selected }: NodeProps<WorkflowFlowNode>
         <div className="node-heading-text">
           <div className="node-title-row">
             <strong title={id}>{readable(id)}</strong>
-            <span className="node-type">{type}</span>
+            {runState ? (
+              <span className={`node-run-pill status-${runState.status}`} title={runState.status}>
+                <span className={`step-dot step-${runState.status}`} aria-hidden="true" />
+                <span>{runDur || type}</span>
+              </span>
+            ) : (
+              <span className="node-type">{type}</span>
+            )}
           </div>
         </div>
       </div>
@@ -243,7 +293,34 @@ export function WorkflowNode({ id, data, selected }: NodeProps<WorkflowFlowNode>
       {isText && (
         <div className="node-meta">
           <span><Icon name="model" size={11} />{config.model ?? 'main'}</span>
-          <span>{config.response_format === 'json' ? 'JSON' : say('文本', 'Text')}</span>
+          {evolutionBadge ? (
+            <button
+              type="button"
+              className={`nodrag nopan node-evo-pill${evolutionBadge.selected > evolutionBadge.baseline ? ' is-gain' : ''}`}
+              title={say('查看自进化曲线与 Diff', 'View score trajectory & diff')}
+              onClick={event => { event.stopPropagation(); data.onOpenEvolution?.(evolutionBadge.studyId); }}
+            >
+              <Icon name="chart" size={10} />
+              <span>{evolutionBadge.baseline.toFixed(2)} → {evolutionBadge.selected.toFixed(2)}</span>
+            </button>
+          ) : (
+            <span>{config.response_format === 'json' ? 'JSON' : say('文本', 'Text')}</span>
+          )}
+        </div>
+      )}
+
+      {config.type === 'code' && evolutionBadge && (
+        <div className="node-meta">
+          <span>{id}</span>
+          <button
+            type="button"
+            className={`nodrag nopan node-evo-pill${evolutionBadge.selected > evolutionBadge.baseline ? ' is-gain' : ''}`}
+            title={say('查看自进化曲线与 Diff', 'View score trajectory & diff')}
+            onClick={event => { event.stopPropagation(); data.onOpenEvolution?.(evolutionBadge.studyId); }}
+          >
+            <Icon name="chart" size={10} />
+            <span>{evolutionBadge.baseline.toFixed(2)} → {evolutionBadge.selected.toFixed(2)}</span>
+          </button>
         </div>
       )}
 

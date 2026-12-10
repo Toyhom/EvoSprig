@@ -54,10 +54,10 @@ export function ResourcesPanel({doc,lang,onChange,onError}:Props & {onChange:(do
   </section>;
 }
 
-export function RunDetails({run,api,lang,onError,onRefresh,onDebug,debugDisabled}:{run:Run;api:Api;lang:Lang;onError:(e:unknown)=>void;onRefresh:()=>void;onDebug?:(target:DebugTarget)=>void;debugDisabled?:boolean}){
+export function RunDetails({run,api,lang,onError,onRefresh,onDebug,debugDisabled,onSelectStep,activeStepId}:{run:Run;api:Api;lang:Lang;onError:(e:unknown)=>void;onRefresh:()=>void;onDebug?:(target:DebugTarget)=>void;debugDisabled?:boolean;onSelectStep?:(stepId:string)=>void;activeStepId?:string|null}){
   const act=async(path:string,body?:unknown)=>{try{await api(`/runs/${run.run_id}/${path}`,post(body));onRefresh();}catch(e){onError(e);}};
   return <div><div className="metrics"><span className={`status-badge status-${run.status}`}>{run.status}</span><span className="mono">{short(run.agent_version)}</span><span>{String(run.usage?.input_tokens??0)} / {String(run.usage?.output_tokens??0)} tokens</span></div>
-    <RunSteps run={run} api={api} lang={lang} onDebug={onDebug} disabled={debugDisabled}/>
+    <RunSteps run={run} api={api} lang={lang} onDebug={onDebug} disabled={debugDisabled} onSelectStep={onSelectStep} activeStepId={activeStepId}/>
     <MediaPreview value={run.output} lang={lang}/>
     <pre className="json-block">{json(run.output??run.error??{})}</pre>
     {run.waiting?.map(wait=><article className="card" key={run.run_id+wait.path}><h3>{wait.kind==='human'?say(lang,'等待你的确认','Waiting for your input'):say(lang,'等待外部结果','Waiting for external result')}</h3><p className="mono">{wait.path}</p>

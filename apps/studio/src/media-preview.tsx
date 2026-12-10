@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Lang } from './types';
 
-export type MediaAsset = { uri: string; kind: 'image' | 'video'; label: string; poster?: string };
+export type MediaAsset = { uri: string; kind: 'image' | 'video' | 'audio'; label: string; poster?: string };
 
 function safeUrl(uri: unknown, allowDataImage: boolean): uri is string {
   if (typeof uri !== 'string' || !uri) return false;
@@ -24,8 +24,10 @@ export function mediaAssets(value: unknown): MediaAsset[] {
   function visit(item: unknown, path: string[], depth: number, poster?: unknown) {
     if (++visited > 1200 || depth > 16 || assets.length >= 12 || !item || typeof item !== 'object') return;
     const entry = item as Record<string, unknown>;
-    const kind = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(String(entry.media_type)) ? 'image'
-      : ['video/mp4', 'video/webm'].includes(String(entry.media_type)) ? 'video' : null;
+    const mediaType = String(entry.media_type ?? '');
+    const kind = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'].includes(mediaType) ? 'image'
+      : ['video/mp4', 'video/webm'].includes(mediaType) ? 'video'
+      : mediaType.startsWith('audio/') ? 'audio' : null;
     if (kind && typeof entry.uri === 'string' && !seen.has(entry.uri)) {
       if (safeUrl(entry.uri, kind === 'image')) {
         seen.add(entry.uri);
@@ -64,7 +66,9 @@ export function MediaPreview({ value, lang }: { value: unknown; lang: Lang }) {
     {visible && <div className="media-grid">{assets.map(asset => <figure key={asset.uri}>
       {asset.kind === 'image'
         ? <img src={asset.uri} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
-        : <video src={asset.uri} poster={asset.poster} controls preload="none" playsInline />}
+        : asset.kind === 'audio'
+          ? <div className="media-audio-box"><audio src={asset.uri} controls preload="none" /></div>
+          : <video src={asset.uri} poster={asset.poster} controls preload="none" playsInline />}
       <figcaption><span>{asset.label}</span><a href={asset.uri} target="_blank" rel="noopener noreferrer">
         {lang === 'zh' ? '打开原文件' : 'Open asset'}
       </a></figcaption>
@@ -77,7 +81,8 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
   const ordered = useMemo(() => {
     const videos = assets.filter(a => a.kind === 'video');
     const images = assets.filter(a => a.kind === 'image');
-    return [...videos, ...images];
+    const audios = assets.filter(a => a.kind === 'audio');
+    return [...videos, ...images, ...audios];
   }, [assets]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   if (!ordered.length) return null;
@@ -86,7 +91,7 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
 
   return (
     <div className="output-media-stage">
-      <div className="media-stage">
+      <div className={`media-stage${current.kind === 'audio' ? ' is-audio' : ''}`}>
         {current.kind === 'video' ? (
           <video
             key={current.uri}
@@ -96,6 +101,11 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
             preload="metadata"
             playsInline
           />
+        ) : current.kind === 'audio' ? (
+          <div className="media-audio-stage">
+            <span className="media-audio-tag">AUDIO</span>
+            <audio key={current.uri} src={current.uri} controls preload="metadata" />
+          </div>
         ) : (
           <img key={current.uri} src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
         )}
@@ -117,6 +127,8 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
             >
               {asset.kind === 'image' ? (
                 <img src={asset.uri} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
+              ) : asset.kind === 'audio' ? (
+                <div className="thumb-video-fallback">AUDIO</div>
               ) : asset.poster ? (
                 <img src={asset.poster} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
               ) : (

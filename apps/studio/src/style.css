@@ -41,6 +41,8 @@
   --accent: #1f6f54;
   --accent-soft: #eef6f2;
   --accent-border: #cde3d7;
+  --brand-leaf-primary: #1f6f54;
+  --brand-leaf-secondary: #3ba57e;
 
   /* Muted Semantic States */
   --warn: #92600a;
@@ -97,6 +99,8 @@
   --accent: #3ba57e;
   --accent-soft: rgba(59, 165, 126, 0.13);
   --accent-border: rgba(59, 165, 126, 0.3);
+  --brand-leaf-primary: #269269;
+  --brand-leaf-secondary: #4cc293;
 
   --warn: #eab308;
   --warn-soft: rgba(234, 179, 8, 0.12);
@@ -219,7 +223,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   letter-spacing: -0.03em;
   color: var(--ink);
 }
-.brand-mark { display: inline-flex; color: var(--accent); }
+.brand-mark { display: inline-flex; align-items: center; flex-shrink: 0; }
+.brand-logo-svg { display: block; }
 .brand .brand-edition { font-size: 11px; font-weight: 450; letter-spacing: 0; margin-left: auto; color: var(--muted); }
 .workspace-name { display: flex; align-items: center; gap: 9px; padding: 14px 8px 12px; }
 .workspace-avatar {
@@ -283,6 +288,73 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   border: 1.5px solid var(--focus);
   box-shadow: var(--shadow-selected);
 }
+.workflow-node.is-run-failed {
+  border-color: var(--danger);
+}
+.workflow-node.is-run-running {
+  border-color: var(--focus);
+}
+.workflow-node.is-run-skipped {
+  opacity: 0.62;
+  border-style: dashed;
+}
+.node-run-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-code);
+  font-size: 9.5px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+.node-run-pill.status-failed {
+  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--danger);
+}
+.node-run-pill.status-succeeded {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.node-run-pill.status-waiting_input, .node-run-pill.status-waiting_external {
+  background: var(--warn-soft);
+  border-color: transparent;
+  color: var(--warn);
+}
+.node-evo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-family: var(--font-code);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.node-evo-pill.is-gain {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+.node-evo-pill:hover {
+  border-color: var(--focus);
+}
+@keyframes evosprigPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.step-running { animation: evosprigPulse 1.2s ease-in-out infinite; }
 
 .workflow-node-heading {
   display: flex;

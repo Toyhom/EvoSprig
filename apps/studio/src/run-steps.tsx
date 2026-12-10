@@ -36,10 +36,11 @@ function displayPath(path:string,lang:Lang){
   }).join(' › ');
 }
 
-export function RunSteps({run,api,lang,onDebug,disabled}:{run:Run;api:Api;lang:Lang;onDebug?:(target:DebugTarget)=>void;disabled?:boolean}){
+export function RunSteps({run,api,lang,onDebug,disabled,onSelectStep,activeStepId}:{run:Run;api:Api;lang:Lang;onDebug?:(target:DebugTarget)=>void;disabled?:boolean;onSelectStep?:(stepId:string)=>void;activeStepId?:string|null}){
   const [selected,setSelected]=useState<string>();const [detail,setDetail]=useState<Detail>();
   const [error,setError]=useState('');const [limit,setLimit]=useState(30);
   const steps=executionSteps(run);
+  useEffect(()=>{if(activeStepId&&steps.some(s=>s.id===activeStepId))setSelected(activeStepId);},[activeStepId]);
   const status=steps.find(step=>step.id===selected)?.status;
   useEffect(()=>{
     let active=true;setDetail(undefined);setError('');
@@ -51,7 +52,7 @@ export function RunSteps({run,api,lang,onDebug,disabled}:{run:Run;api:Api;lang:L
   return <details className="run-steps" open><summary>{lang==='zh'?'执行步骤':'Steps'} <span>{finished} / {steps.length} {lang==='zh'?'已完成':'completed'}</span></summary>
     <div className="run-step-list" aria-label={lang==='zh'?'执行步骤':'Execution steps'}>
       {steps.length>limit&&<button onClick={()=>setLimit(n=>n+50)}>{lang==='zh'?'显示更早的步骤':'Show earlier steps'}</button>}
-      {steps.slice(-limit).map(step=><button key={step.id} className={`run-step ${selected===step.id?'selected':''}`} onClick={()=>setSelected(step.id)} title={step.id}>
+      {steps.slice(-limit).map(step=><button key={step.id} className={`run-step ${selected===step.id?'selected':''}`} onClick={()=>{setSelected(step.id);onSelectStep?.(step.id);}} title={step.id}>
         <span className={`step-dot step-${step.status}`} aria-hidden="true"/><span className="step-name">{displayPath(step.id,lang)}</span><span>{say(step.status,lang)}</span>
         {step.started&&step.finished&&<small>{Math.max(0,(Date.parse(step.finished)-Date.parse(step.started))/1000).toFixed(1)} s</small>}
       </button>)}

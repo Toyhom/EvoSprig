@@ -201,3 +201,94 @@ async def test_saved_nested_contexts_recover_carry_and_retake_inputs(tmp_path):
     assert isolated.usage["steps"] == 3
     with pytest.raises(ValueError, match="choose a saved"):
         saved_debug_context(spec, ["shots", "body"], record["checkpoint"], record["input"], "graph/shots/item-99")
+
+
+async def test_inspect_run_node_exposes_trace_metrics_events_and_sanitizes_base64(tmp_path):
+    spec = (
+        Builder(
+            "trace-demo",
+            {"type": "object", "properties": {"prompt": {"type": "string"}, "image_base64": {"type": "string"}}},
+            {"type": "object"},
+            spec_version="0.3",
+        )
+        .model("main", "main", ["text"])
+        .node(
+            "writer",
+            "model",
+            model="main",
+            instructions="Summarize the incoming payload clearly.",
+            inputs={"prompt": {"ref": "input.prompt"}, "image_base64": {"ref": "input.image_base64"}},
+            output_schema={"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        )
+        .output(text={"ref": "nodes.writer.output.text"})
+        .build_spec()
+    )
+    big_b64 = "A" * 512
+    data_uri = f"data:image/png;base64,{big_b64}"
+    long_prompt = "P" * 4000 + " " + data_uri
+    app = create_app(tmp_path)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        assert (await client.post("/api/projects", json={"spec": spec.model_dump()})).status_code == 201
+        run_id = (
+            await client.post(
+                "/api/projects/trace-demo/runs",
+                json={"revision": 1, "input": {"prompt": long_prompt, "image_base64": big_b64}, "mock": True},
+            )
+        ).json()["run_id"]
+        for _ in range(100):
+            record = (await client.get(f"/api/runs/{run_id}")).json()
+            if record["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+        assert record["status"] == "succeeded"
+        detail = (await client.get(f"/api/runs/{run_id}/nodes/graph/writer")).json()
+        assert detail["status"] == "succeeded"
+        assert detail["inputs"]["prompt"] == long_prompt
+        event_types = [e["type"] for e in detail["events"]]
+        assert "node.started" in event_types and "model.completed" in event_types and "node.completed" in event_types
+        assert detail["metrics"]["model_calls"] >= 1
+        assert detail["metrics"]["duration_seconds"] is not None
+        assert detail["metrics"]["duration_seconds"] >= 0
+        roles = [item["role"] for item in detail["trace"]]
+        assert roles[:2] == ["system", "user"]
+        assert roles[-1] == "assistant"
+        user_content = str(detail["trace"][1]["content"])
+        assert big_b64 not in user_content
+        assert "truncated" in user_content
+        assert detail["children"] == []
+
+
+async def test_inspect_run_node_lists_children_for_compound_map_node(tmp_path):
+    inner = {
+        "entry": "check",
+        "nodes": {
+            "check": {
+                "type": "transform",
+                "inputs": {"text": {"ref": "input.item"}},
+                "output_schema": {"type": "object", "properties": {"text": {"type": "string"}}},
+            }
+        },
+        "edges": [],
+        "output": {"text": {"ref": "nodes.check.output.text"}},
+    }
+    spec = (
+        Builder("map-children", {"type": "object"}, {"type": "object"}, spec_version="0.3")
+        .node("shots", "map", items={"value": ["one", "two"]}, body=inner, inputs={}, output_schema={"type": "object"})
+        .output(shots={"ref": "nodes.shots.output"})
+        .build_spec()
+    )
+    app = create_app(tmp_path)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        assert (await client.post("/api/projects", json={"spec": spec.model_dump()})).status_code == 201
+        run_id = (await client.post("/api/projects/map-children/runs", json={"revision": 1, "input": {}})).json()["run_id"]
+        for _ in range(100):
+            record = (await client.get(f"/api/runs/{run_id}")).json()
+            if record["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+        assert record["status"] == "succeeded"
+        detail = (await client.get(f"/api/runs/{run_id}/nodes/graph/shots")).json()
+        child_ids = [c["node_id"] for c in detail["children"]]
+        assert "graph/shots/item-0/check" in child_ids
+        assert "graph/shots/item-1/check" in child_ids
+        assert all(c["status"] == "succeeded" for c in detail["children"])
