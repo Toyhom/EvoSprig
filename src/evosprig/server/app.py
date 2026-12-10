@@ -40,7 +40,6 @@ from .memory_api import install_memory_routes
 from .studies import StudyWorker
 from .worker import Worker
 
-
 _DATA_URI_BASE64 = re.compile(r"data:([a-zA-Z0-9.+/-]+);base64,[A-Za-z0-9+/=\s]{128,}")
 _RAW_BASE64_KEY = re.compile(r"(^|_)(base64|bytes)$", re.IGNORECASE)
 _JSON_BASE64_FIELD = re.compile(
