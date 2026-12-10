@@ -21,7 +21,7 @@ import './workbench.css';
 import { orderedNodes, starter, nodeTemplate, initialInput, type Document, type NodeEvolutionBadge, type NodeRunBadge, type NodeSpec, type NodeKind, type Spec, type Run } from './types';
 import { arrange, canvasView, childGraphs, cleanGroups, graphAt, graphEdges, layoutKey, leaves, pathKey, withGraph, type CanvasState, type FlowNode } from './canvas';
 import { useDraftGuard } from './draft-guard';
-import { Icon, FitWorkflowView, nodeTypes, type IconName } from './studio-ui';
+import { BrandLogo, Icon, FitWorkflowView, nodeTypes, type IconName } from './studio-ui';
 import { NodeInspectorRun } from './node-inspector-run';
 import { primaryScores, type Study } from './improve-panel';
 import { ResourcesPanel, MemoryPanel, RunsPanel, RunDetails, ImprovePanel, VersionsPanel } from './panels';
@@ -576,7 +576,7 @@ function App() {
   return <div style={sizing.style} className={`app${!workspaceLayout.sidebarVisible?' sidebar-collapsed':''}${!workspaceLayout.inspectorVisible?' inspector-collapsed':''}${!workspaceLayout.resultsVisible?' results-collapsed':''}${sidebarOpen?' sidebar-open':''}${canvasFocus&&tab==='canvas'?' canvas-focus':''}`}>
     <button className="sidebar-scrim" tabIndex={-1} aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}/>
     <aside ref={sidebarRef} id="project-navigation" className="sidebar" aria-label={lang==='zh'?'项目导航':'Project navigation'}>
-      <div className="brand"><span className="brand-mark"><svg width="20" height="24" viewBox="0 0 36 46" fill="none" aria-hidden="true"><path d="M18 42V18M18 30C4 30 3 20 4 13c12 0 16 6 14 17ZM18 21C31 21 34 10 31 3c-12 2-15 8-13 18Z" stroke="currentColor" strokeWidth="3" strokeLinejoin="round"/></svg></span><span>EvoSprig</span><span className="brand-edition">Studio</span><button className="mobile-close icon-button" aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}><Icon name="close"/></button></div>
+      <div className="brand"><span className="brand-mark"><BrandLogo size={24}/></span><span>EvoSprig</span><span className="brand-edition">Studio</span><button className="mobile-close icon-button" aria-label={lang==='zh'?'关闭项目导航':'Close project navigation'} onClick={()=>setSidebarOpen(false)}><Icon name="close"/></button></div>
       <div className="workspace-name"><span className="workspace-avatar">E</span><div><strong>{lang==='zh'?'我的工作空间':'My workspace'}</strong><small>{lang==='zh'?'本地项目':'Local projects'}</small></div></div>
       <div className="project-create"><input className="new-project-name" aria-label="New project name" placeholder={lang==='zh'?'新工程名称（可选）':'New project name (optional)'} value={projectName} onChange={e=>setProjectName(e.target.value)}/><button className="new-project primary" title={t.create} aria-label={'＋ '+t.create} disabled={!!runId || busy} onClick={() => replaceProject(async () => {
         try { const id = projectName.trim() || `agent-${Date.now().toString(36)}`; if(!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(id))throw Error(lang==='zh'?'工程名需以英文字母开头。':'Start the project name with a letter.');setProjectName(''); setProjectQuery(''); load(await (await api('/projects', { method: 'POST', body: JSON.stringify({ spec: starter(id) }) })).json()); await refresh(); }

@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/hero.svg" alt="EvoSprig — Build agents that grow" width="880" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero.svg" />
+  <img src="docs/assets/hero.svg" alt="EvoSprig — Build agents that grow" width="880" />
+</picture>
 
 **An open-source framework for self-evolving agents.**
 

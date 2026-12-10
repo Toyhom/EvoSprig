@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/assets/hero.svg" alt="EvoSprig — 构建持续成长的智能体" width="880" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero.svg" />
+  <img src="docs/assets/hero.svg" alt="EvoSprig — 构建持续成长的智能体" width="880" />
+</picture>
 
 **面向自进化智能体的开源开发框架。**
 

@@ -41,6 +41,8 @@
   --accent: #1f6f54;
   --accent-soft: #eef6f2;
   --accent-border: #cde3d7;
+  --brand-leaf-primary: #1f6f54;
+  --brand-leaf-secondary: #3ba57e;
 
   /* Muted Semantic States */
   --warn: #92600a;
@@ -97,6 +99,8 @@
   --accent: #3ba57e;
   --accent-soft: rgba(59, 165, 126, 0.13);
   --accent-border: rgba(59, 165, 126, 0.3);
+  --brand-leaf-primary: #269269;
+  --brand-leaf-secondary: #4cc293;
 
   --warn: #eab308;
   --warn-soft: rgba(234, 179, 8, 0.12);
@@ -219,7 +223,8 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   letter-spacing: -0.03em;
   color: var(--ink);
 }
-.brand-mark { display: inline-flex; color: var(--accent); }
+.brand-mark { display: inline-flex; align-items: center; flex-shrink: 0; }
+.brand-logo-svg { display: block; }
 .brand .brand-edition { font-size: 11px; font-weight: 450; letter-spacing: 0; margin-left: auto; color: var(--muted); }
 .workspace-name { display: flex; align-items: center; gap: 9px; padding: 14px 8px 12px; }
 .workspace-avatar {
