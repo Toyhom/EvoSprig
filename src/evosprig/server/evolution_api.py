@@ -1,7 +1,9 @@
 """Evaluation, candidate comparison and manual release routes."""
 
 from dataclasses import asdict
+import json
 from pathlib import Path
+import re
 
 import yaml
 from fastapi import HTTPException
@@ -10,11 +12,15 @@ from pydantic import Field
 from evosprig.config import make_models
 from evosprig.core.runtime import Runtime
 from evosprig.core.spec import Contract
+from evosprig.evaluation.slice import slice_spec_for_metric, target_within_closure
 from evosprig.evaluation.suite import EvalSuite
 from evosprig.evolution.study import StudyConfig
 from evosprig.plugins.mock import MockProvider
 
 from .auth import current_principal
+
+_PRESET_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
 
 
 class StudyBody(Contract):
@@ -32,6 +38,7 @@ class InputsBody(Contract):
     seed: int = Field(default=0, ge=0)
     judge_max_output_tokens: int = Field(default=1400, ge=128, le=8192)
     judge_max_retries: int = Field(default=1, ge=0, le=3)
+    target_node: str | None = Field(default=None, pattern=r"^graph/[A-Za-z0-9_-]+$")
 
 
 class PublishBody(Contract):
@@ -68,6 +75,38 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
     @app.get("/api/projects/{project_id}/suites")
     async def suites(project_id: str):
         return store.suites(scope(project_id))
+
+    @app.get("/api/projects/{project_id}/preset-suites")
+    async def preset_suites(project_id: str):
+        document(project_id)
+        if not _PRESET_SLUG.fullmatch(project_id) or not _EXAMPLES_ROOT.is_dir():
+            return []
+        example_dir = (_EXAMPLES_ROOT / project_id).resolve()
+        if example_dir.parent != _EXAMPLES_ROOT.resolve() or not example_dir.is_dir():
+            return []
+        found = []
+        for path in sorted(example_dir.glob("*eval-suite*.json")):
+            if not path.is_file():
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                validated = EvalSuite.model_validate(raw)
+            except (OSError, ValueError):
+                continue
+            target_node = (
+                validated.metric.node
+                if validated.metric.target == "node" and validated.metric.node
+                else None
+            )
+            found.append(
+                {
+                    "id": validated.id,
+                    "description": validated.description,
+                    "target_node": target_node,
+                    "suite": raw,
+                }
+            )
+        return found
 
     @app.post("/api/projects/{project_id}/suites", status_code=201)
     async def add_suite(project_id: str, body: EvalSuite):
@@ -119,7 +158,16 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
             model_metadata = Runtime(models)._engine.model_metadata()
             proposer_metadata = Runtime({"proposer": proposer})._engine.model_metadata()["proposer"]
             tools = tools_for(selected_scope)
-            for binding in base.spec.tools.values():
+            sliced = slice_spec_for_metric(base.spec, suite.metric)
+            eval_spec = sliced[0] if sliced is not None else base.spec
+            eval_closure = sliced[1] if sliced is not None else set(base.spec.graph.nodes)
+            if (
+                sliced is not None
+                and eval_closure < set(base.spec.graph.nodes)
+                and not target_within_closure(body.config, base.spec, eval_closure)
+            ):
+                raise ValueError("evolution target lies outside the evaluated upstream nodes")
+            for binding in eval_spec.tools.values():
                 if evaluation.industry and binding.plugin in {
                     "industry.materials",
                     "industry.search",

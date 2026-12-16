@@ -8,7 +8,23 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 const post = (body?: unknown): RequestInit => ({ method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
 const say = (lang: Lang, zh: string, en: string) => (lang === 'zh' ? zh : en);
 
-type SuiteInfo = { suite_id: string; suite: { id: string; search: unknown[]; selection: unknown[]; release: unknown[]; test: unknown[] } };
+type SuiteInfo = {
+  suite_id: string;
+  suite: {
+    id: string;
+    metric?: { kind?: string; target?: string; node?: string | null };
+    search: unknown[];
+    selection: unknown[];
+    release: unknown[];
+    test: unknown[];
+  };
+};
+type PresetSuite = {
+  id: string;
+  description?: string;
+  target_node?: string | null;
+  suite: Record<string, unknown>;
+};
 type ReportSummary = { score: number; count: number; tags: Record<string, number> };
 type HistoryPoint = { score?: number; search_score?: number; selection_score?: number; round?: number; label?: string };
 export type StudyEvent = { sequence?: number; time?: number; type: string; data?: Record<string, unknown> };
@@ -401,6 +417,9 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
   const nodes = useMemo(() => editableNodes(doc.spec.graph), [doc.spec.graph]);
   const [configOpen, setConfigOpen] = useState(false);
   const [suites, setSuites] = useState<SuiteInfo[]>([]);
+  const [presets, setPresets] = useState<PresetSuite[]>([]);
+  const [loadingPreset, setLoadingPreset] = useState(false);
+  const [scopeInputsToNode, setScopeInputsToNode] = useState(() => Object.keys(doc.spec.tools ?? {}).length > 0);
   const [studies, setStudies] = useState<Study[]>([]);
   const [release, setRelease] = useState<Release>({ revision: 0, version_id: null });
   const [suiteId, setSuiteId] = useState('');
@@ -502,6 +521,37 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
   useEffect(() => {
     api('/evolution/methods').then(r => r.json()).then(setMethods).catch(onError);
   }, [api]);
+
+  useEffect(() => {
+    let alive = true;
+    setPresets([]);
+    setScopeInputsToNode(Object.keys(doc.spec.tools ?? {}).length > 0);
+    api(base + '/preset-suites')
+      .then(r => (r.ok ? r.json() : []))
+      .then((items: PresetSuite[]) => { if (alive && Array.isArray(items)) setPresets(items); })
+      .catch(() => { /* optional presets endpoint */ });
+    return () => { alive = false; };
+  }, [base, api, doc.id]);
+
+  async function importPresetSuite(preset: PresetSuite) {
+    setLoadingPreset(true);
+    try {
+      const response = await (await api(base + '/suites', post(preset.suite))).json();
+      setSuiteId(response.suite_id);
+      if (preset.target_node && preset.target_node.startsWith('graph/')) {
+        const nodeName = preset.target_node.slice('graph/'.length);
+        const pointer = `/graph/nodes/${nodeName}`;
+        if (nodes.some(item => item.path === pointer)) {
+          chooseTarget(pointer, 'prompt');
+        }
+      }
+      await refresh();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setLoadingPreset(false);
+    }
+  }
 
   useEffect(() => { setComparison(null); setActiveDiffKey(''); setAdoptNotice(''); }, [activeId, doc.id]);
 
@@ -661,9 +711,23 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
             <span className="target-sep">·</span>
             <span className="target-mod">{moduleDisplay}</span>
           </button>
-          <span className="meta-pill">
-            {suite ? `${suite.suite.id} · ${suiteTotal} ${say(lang, '条', 'tasks')}` : say(lang, '未选评测集', 'No suite')}
-          </span>
+          {suite ? (
+            <span className="meta-pill">
+              {`${suite.suite.id} · ${suiteTotal} ${say(lang, '条', 'tasks')}`}
+            </span>
+          ) : presets.length > 0 ? (
+            <button
+              type="button"
+              className="opt-preset-btn"
+              disabled={loadingPreset || busy}
+              onClick={() => void importPresetSuite(presets[0])}
+            >
+              <Icon name="download" size={12} />
+              <span>{loadingPreset ? say(lang, '载入中…', 'Loading…') : say(lang, '载入预置评测集', 'Load preset suite')}</span>
+            </button>
+          ) : (
+            <span className="meta-pill">{say(lang, '未选评测集', 'No suite')}</span>
+          )}
         </div>
 
         <div className="strat-group" role="group" aria-label={say(lang, '推荐策略', 'Recommended strategies')}>
@@ -782,17 +846,70 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                 {suite && <span className="meta-chip">{suiteTotal} {say(lang, '条任务', 'tasks')}</span>}
               </div>
 
+              {presets.length > 0 && (
+                <div className="opt-preset-strip">
+                  {presets.map(preset => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="opt-preset-btn"
+                      disabled={loadingPreset || busy}
+                      title={preset.description || preset.id}
+                      onClick={() => void importPresetSuite(preset)}
+                    >
+                      <Icon name="download" size={12} />
+                      <span>
+                        {say(lang, `载入预置：${preset.id}`, `Load preset: ${preset.id}`)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {suite?.suite.metric?.target === 'node' && suite.suite.metric.node && (
+                <p className="hint opt-scope-note">
+                  {say(
+                    lang,
+                    `当前评测集仅评估上游节点 ${suite.suite.metric.node}（自动跳过下游写工具）`,
+                    `Evaluates upstream node ${suite.suite.metric.node} only (skips downstream write tools).`
+                  )}
+                </p>
+              )}
+
               <details open={!suites.length}>
                 <summary>{say(lang, '从任务输入创建 · LLM 评委', 'Create from task inputs · LLM judge')}</summary>
                 <div className="evolution-fields">
                   <label>{say(lang, '名称', 'Name')}<input aria-label="Task suite name" value={suiteName} onChange={e => setSuiteName(e.target.value)} /></label>
                   <label>{say(lang, '评委输出上限', 'Judge output token limit')}<input aria-label="Judge output token limit" type="number" min={128} max={8192} value={judgeTokens} onChange={e => setJudgeTokens(Number(e.target.value))} /></label>
                 </div>
+                {targetPath && /^\/graph\/nodes\/[^/]+$/.test(targetPath) && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={scopeInputsToNode}
+                      onChange={e => setScopeInputsToNode(e.target.checked)}
+                    />
+                    {say(
+                      lang,
+                      `仅评估当前节点 ${targetPath.split('/').pop()}（跳过下游写工具）`,
+                      `Evaluate ${targetPath.split('/').pop()} only (skip downstream write tools)`
+                    )}
+                  </label>
+                )}
                 <label>{say(lang, '任务输入 JSON（至少 4 条）', 'Task inputs JSON')}<textarea aria-label="Task inputs JSON" value={taskInputs} onChange={e => setTaskInputs(e.target.value)} /></label>
                 <label>{say(lang, '评分标准（可选）', 'Rubric (optional)')}<textarea aria-label="Judge rubric" value={rubric} onChange={e => setRubric(e.target.value)} placeholder={say(lang, '任务完成度、约束遵守与可用性', 'Task completion, constraints and usability')} /></label>
                 <button onClick={async () => {
                   try {
-                    const response = await (await api(base + '/suites/from-inputs', post({ inputs: JSON.parse(taskInputs), name: suiteName, rubric, judge_max_output_tokens: judgeTokens }))).json();
+                    const topNode = scopeInputsToNode && targetPath && /^\/graph\/nodes\/[^/]+$/.test(targetPath)
+                      ? `graph/${targetPath.split('/').pop()}`
+                      : undefined;
+                    const response = await (await api(base + '/suites/from-inputs', post({
+                      inputs: JSON.parse(taskInputs),
+                      name: suiteName,
+                      rubric,
+                      judge_max_output_tokens: judgeTokens,
+                      ...(topNode ? { target_node: topNode } : {}),
+                    }))).json();
                     setSuiteId(response.suite_id);
                     await refresh();
                   } catch (e) { onError(e); }
@@ -1184,6 +1301,19 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
             <h3>{say(lang, '准备开始单节点自进化', 'Ready to optimize')}</h3>
             <p>{say(lang, '选择要优化的节点与评测集，对比验证得分曲线与提示词红绿改动后再采纳版本。', 'Choose a target node and evaluation suite, inspect score trajectories and line-by-line diffs, then adopt the verified candidate.')}</p>
             <div className="opt-empty-actions">
+              {presets.length > 0 && !suites.length && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={loadingPreset || busy}
+                  onClick={() => void importPresetSuite(presets[0])}
+                >
+                  <Icon name="download" size={13} />
+                  {loadingPreset
+                    ? say(lang, '载入中…', 'Loading…')
+                    : say(lang, `一键载入预置评测集（${presets[0].id}）`, `Load preset suite (${presets[0].id})`)}
+                </button>
+              )}
               <button type="button" onClick={() => setConfigOpen(true)}>
                 <Icon name="settings" size={13} />
                 {say(lang, '配置目标与评测集', 'Configure target & suite')}

@@ -332,3 +332,97 @@ test('inspect supports side-by-side media compare, loop take badge, signal pills
   await finalCard.getByRole('button', { name: 'Compare', exact: true }).click();
   await expect(finalCard.locator('.media-compare-card')).toHaveCount(2);
 });
+
+test('improve supports one-click preset suite import and upstream text-node evolution on write-tool apps', async ({ page, request }) => {
+  const spec = {
+    spec_version: '0.3',
+    id: 'film-studio',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        brief: { type: 'string', minLength: 1 },
+        duration_seconds: { type: 'integer', default: 60 },
+        style: { type: 'string', default: 'architectural-walkthrough' },
+      },
+      required: ['brief'],
+    },
+    output_schema: { type: 'object' },
+    models: {
+      writer: { binding: 'main', requires: ['text', 'structured_output'] },
+      director: { binding: 'main', requires: ['text', 'structured_output'] },
+    },
+    tools: {
+      render: { plugin: 'memory.write', version: '1' },
+    },
+    resources: {
+      screenwriter: { path: 'prompts/screenwriter.md', role: 'prompt' },
+      director: { path: 'prompts/director.md', role: 'prompt' },
+    },
+    graph: {
+      entry: 'screenwriter',
+      nodes: {
+        screenwriter: {
+          type: 'model',
+          model: 'writer',
+          response_format: 'json',
+          instructions: { resource: 'screenwriter' },
+          inputs: { brief: { ref: 'input.brief' } },
+          output_schema: { type: 'object', properties: { title: { type: 'string' }, acts: { type: 'array' } }, required: ['title', 'acts'] },
+        },
+        director: {
+          type: 'model',
+          model: 'director',
+          response_format: 'json',
+          instructions: { resource: 'director' },
+          inputs: { script: { ref: 'nodes.screenwriter.output' } },
+          output_schema: { type: 'object', properties: { title: { type: 'string' }, hud_policy: { type: 'string' }, shots: { type: 'array' } }, required: ['title', 'shots'] },
+        },
+        persist: {
+          type: 'tool',
+          tool: 'render',
+          inputs: { content: { ref: 'nodes.director.output.title' } },
+          output_schema: { type: 'object' },
+        },
+      },
+      edges: [
+        { source: 'screenwriter', target: 'director' },
+        { source: 'director', target: 'persist' },
+      ],
+      output: { saved: { ref: 'nodes.persist.output' } },
+    },
+  };
+  const created = await request.post('/api/projects', {
+    data: {
+      spec,
+      resources: {
+        screenwriter: 'Write a concise architectural film script.',
+        director: 'Produce a camera storyboard with safe-zone HUD.',
+      },
+    },
+  });
+  expect([201, 409]).toContain(created.status());
+
+  await page.goto('/');
+  await page.locator('.project[title="film-studio"]').click();
+  await expect(page.locator('.editor')).toHaveAttribute('aria-busy', 'false');
+
+  await openView(page, 'Improve');
+  // One-click preset import works both from toolbar (fresh workspace) and inside Configure drawer (repeated runs)
+  await openImproveConfig(page);
+  const presetBtn = page.getByRole('button', { name: /Load preset: director-storyboard-checks/i });
+  await expect(presetBtn).toBeVisible();
+  await presetBtn.click();
+  await expect(page.locator('.opt-target')).toContainText('director');
+  await expect(page.locator('.opt-target')).toContainText('director-storyboard-checks');
+
+  // Start improvement directly on upstream `director` despite downstream write tool
+  const beforeCount = await page.locator('.opt-study-strip button').count();
+  await page.getByRole('button', { name: 'Start improvement', exact: true }).click();
+  await expect(async () => {
+    const afterCount = await page.locator('.opt-study-strip button').count();
+    expect(afterCount).toBeGreaterThan(beforeCount);
+  }).toPass({ timeout: 15000 });
+  await expect(page.locator('.opt-study-strip')).toContainText('completed', { timeout: 30000 });
+  await expect(page.locator('.evo-chart')).toBeVisible();
+});

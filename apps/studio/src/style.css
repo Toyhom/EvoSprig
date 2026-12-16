@@ -308,12 +308,12 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  padding: 1.5px 6px;
+  padding: 1px 5px;
   border-radius: 999px;
   background: var(--surface);
   border: 1px solid var(--border);
   font-family: var(--font-code);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
   color: var(--ink-secondary);
 }
