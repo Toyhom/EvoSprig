@@ -1,33 +1,26 @@
 {
   "layout": {
-    "screenwriter": { "x": 60, "y": 140 },
-    "director": { "x": 380, "y": 140 },
-    "modeler": { "x": 720, "y": 140 },
-    "production_loop": { "x": 1060, "y": 130 },
-    "human_gate": { "x": 1400, "y": 140 },
-    "final_cut": { "x": 1720, "y": 140 }
+    "screenwriter": { "x": 40, "y": 60 },
+    "director": { "x": 380, "y": 60 },
+    "modeler": { "x": 720, "y": 60 },
+    "production_loop": { "x": 40, "y": 350 },
+    "approval_gate": { "x": 380, "y": 350 },
+    "final_cut": { "x": 720, "y": 350 }
   },
   "canvas": {
     "groups": {
       "graph": [
         {
-          "id": "group:story",
-          "label": "Story & Direction",
-          "members": ["screenwriter", "director"],
+          "id": "group:story_previs",
+          "label": "Story & 3D Previs",
+          "members": ["screenwriter", "director", "modeler"],
           "direction": "RIGHT",
           "collapsed": false
         },
         {
-          "id": "group:staging",
-          "label": "3D Previs & Production",
-          "members": ["modeler", "production_loop"],
-          "direction": "RIGHT",
-          "collapsed": false
-        },
-        {
-          "id": "group:delivery",
-          "label": "Approval & Final Cut",
-          "members": ["human_gate", "final_cut"],
+          "id": "group:prod_delivery",
+          "label": "Production & Final Cut",
+          "members": ["production_loop", "approval_gate", "final_cut"],
           "direction": "RIGHT",
           "collapsed": false
         }

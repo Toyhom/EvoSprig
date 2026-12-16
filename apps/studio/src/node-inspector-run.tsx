@@ -300,17 +300,27 @@ export function NodeInspectorRun({
             const waitHasMedia = mediaAssets(wait.input).length > 0;
             const waitReview = typeof waitInput?.review === 'string' ? waitInput.review : '';
             const waitScore = typeof waitInput?.score === 'number' ? waitInput.score : null;
+            const waitAccepted = typeof waitInput?.accepted === 'boolean'
+              ? waitInput.accepted
+              : (waitScore !== null ? waitScore >= 0.85 : true);
+            const schemaTitle = typeof (wait.schema as { title?: unknown } | undefined)?.title === 'string'
+              ? String((wait.schema as { title: string }).title)
+              : '';
             return (
               <section key={run.run_id + ':' + wait.path} className="dbg-approval-card">
-                <div className="dbg-approval-head">
+                <div className="dbg-approval-head" title={wait.path}>
                   <span className="step-dot step-waiting_input" aria-hidden="true" />
-                  <strong>{say(lang, '等待人工确认', 'Approval required')}</strong>
-                  <span className="dbg-approval-path">{formatStepPath(wait.path, lang)}</span>
+                  <strong>{schemaTitle || say(lang, '等待人工确认', 'Approval required')}</strong>
+                  {!schemaTitle && <span className="dbg-approval-path">{formatStepPath(wait.path, lang)}</span>}
                 </div>
                 {waitHasMedia && <OutputMediaStage value={wait.input} lang={lang} />}
                 {(waitScore !== null || waitReview) && (
                   <p className="dbg-approval-note">
-                    {waitScore !== null && <span className="dbg-signal-pill is-pass">{waitScore.toFixed(2)}</span>}
+                    {waitScore !== null && (
+                      <span className={`dbg-signal-pill ${waitAccepted ? 'is-pass' : 'is-revise'}`}>
+                        {waitScore.toFixed(2)}
+                      </span>
+                    )}
                     {waitReview && <span>{waitReview}</span>}
                   </p>
                 )}

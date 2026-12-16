@@ -39,7 +39,7 @@ def _mock_value(schema: dict, depth: int = 0):
 
 
 class MockProvider:
-    capabilities = frozenset({"text", "tool_calling", "structured_output"})
+    capabilities = frozenset({"text", "tool_calling", "structured_output", "vision"})
     model_id = "mock/offline"
 
     def __init__(self, responses: list[ModelResponse] | None = None, *, conform_schema: bool = False):

@@ -640,7 +640,7 @@ function App() {
         :tab==='knowledge'?<section className="panel knowledge-page"><DocumentsPanel key={doc.id} project={doc.id} api={api} lang={lang} onError={error}/></section>
         :tab==='memory'?<MemoryPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error}/>
         :tab==='runs'?<RunsPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} onDebug={debugStep} debugDisabled={busy||!!runId}/>
-        :tab==='improve'?<ImprovePanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} dirty={dirty || nodeDraftDirty} initialTarget={improveTarget} initialStudyId={improveStudyId}/>
+        :tab==='improve'?<ImprovePanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} dirty={dirty || nodeDraftDirty} initialTarget={improveTarget} initialStudyId={improveStudyId} onRunRelease={versionId=>{setUseRelease(true);setInspectorTab('output');setWorkspaceLayout(p=>({...p,inspectorVisible:true}));void chooseTab('canvas').then(()=>run(versionId));}} onExportRelease={exportProject}/>
         :tab==='versions'?<VersionsPanel key={doc.id} doc={doc} api={api} lang={lang} onError={error} onExport={exportProject} onRun={run}/>
         :<div className="editor" inert={busy} aria-busy={busy}>
           <section className="workspace">

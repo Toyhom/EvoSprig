@@ -11,9 +11,9 @@ from pydantic import Field
 
 from evosprig.config import make_models
 from evosprig.core.runtime import Runtime
-from evosprig.core.spec import Contract
-from evosprig.evaluation.slice import slice_spec_for_metric, target_within_closure
-from evosprig.evaluation.suite import EvalSuite
+from evosprig.core.spec import AgentSpec, Contract, ModelRequirement
+from evosprig.evaluation.slice import metric_target_nodes, slice_spec_for_metric, target_within_closure
+from evosprig.evaluation.suite import EvalSuite, Metric
 from evosprig.evolution.study import StudyConfig
 from evosprig.plugins.mock import MockProvider
 
@@ -21,6 +21,43 @@ from .auth import current_principal
 
 _PRESET_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _EXAMPLES_ROOT = Path(__file__).resolve().parents[3] / "examples"
+
+
+def _metric_judge_bindings(metric: Metric) -> set[str]:
+    if metric.kind == "composite":
+        bindings: set[str] = set()
+        for child in metric.components:
+            bindings.update(_metric_judge_bindings(child))
+        return bindings
+    if metric.kind == "llm_judge" and metric.judge_binding:
+        return {metric.judge_binding}
+    return set()
+
+
+def _resolve_proposer_binding(requested: str | None, base_spec: AgentSpec, eval_bindings: set[str]) -> str | None:
+    if not requested:
+        return "main" if "main" in eval_bindings else next(iter(sorted(eval_bindings)), None)
+    all_bindings = {req.binding for req in base_spec.models.values()}
+    if requested in all_bindings:
+        return requested
+    # Backwards-compatible fallback when a caller sends a spec model alias instead of its binding
+    if requested in base_spec.models:
+        return base_spec.models[requested].binding
+    return requested
+
+
+def _spec_with_required_models(eval_spec: AgentSpec, extra_bindings: set[str]) -> AgentSpec:
+    existing_bindings = {req.binding for req in eval_spec.models.values()}
+    missing = extra_bindings - existing_bindings
+    if not missing:
+        return eval_spec
+    models = dict(eval_spec.models)
+    for binding in sorted(missing):
+        alias = f"__eval_{binding}"
+        while alias in models:
+            alias += "_"
+        models[alias] = ModelRequirement(binding=binding, requires=["text"])
+    return eval_spec.model_copy(update={"models": models})
 
 
 class StudyBody(Contract):
@@ -93,9 +130,10 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
                 validated = EvalSuite.model_validate(raw)
             except (OSError, ValueError):
                 continue
+            target_nodes = metric_target_nodes(validated.metric)
             target_node = (
-                validated.metric.node
-                if validated.metric.target == "node" and validated.metric.node
+                f"graph/{next(iter(target_nodes))}"
+                if target_nodes and len(target_nodes) == 1
                 else None
             )
             found.append(
@@ -147,16 +185,6 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
             from evosprig.evaluation.deployment import EvaluationConfig
 
             evaluation = EvaluationConfig.model_validate(evaluation_config)
-            models = make_models(base.spec, profile, body.mock)
-            if body.mock:
-                proposer = MockProvider()
-            else:
-                name = body.proposer_binding or ("main" if "main" in models else next(iter(models), None))
-                if name not in models:
-                    raise ValueError("proposer binding is missing")
-                proposer = models[name]
-            model_metadata = Runtime(models)._engine.model_metadata()
-            proposer_metadata = Runtime({"proposer": proposer})._engine.model_metadata()["proposer"]
             tools = tools_for(selected_scope)
             sliced = slice_spec_for_metric(base.spec, suite.metric)
             eval_spec = sliced[0] if sliced is not None else base.spec
@@ -184,6 +212,25 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
                     and tool.name in {"workspace.write", "workspace.wait", "messages.send", "messages.ack", "messages.wait"})
                 ):
                     raise ValueError("write tools need an SDK evaluation environment")
+            eval_bindings = {req.binding for req in eval_spec.models.values()}
+            proposer_name = _resolve_proposer_binding(body.proposer_binding, base.spec, eval_bindings)
+            extra_bindings: set[str] = set()
+            if not body.mock and proposer_name:
+                extra_bindings.add(proposer_name)
+            for judge_binding in _metric_judge_bindings(suite.metric):
+                if judge_binding not in evaluation.judges:
+                    extra_bindings.add(judge_binding)
+            model_spec = _spec_with_required_models(eval_spec, extra_bindings)
+            models = make_models(model_spec, profile, body.mock)
+            if body.mock:
+                proposer = MockProvider()
+            else:
+                name = proposer_name or ("main" if "main" in models else next(iter(models), None))
+                if name not in models:
+                    raise ValueError("proposer binding is missing")
+                proposer = models[name]
+            model_metadata = Runtime(models)._engine.model_metadata()
+            proposer_metadata = Runtime({"proposer": proposer})._engine.model_metadata()["proposer"]
         except (ValueError, OSError):
             raise HTTPException(422, "model or evaluation tool configuration is invalid") from None
         store.put(selected_scope, base)
@@ -286,11 +333,14 @@ def install_evolution_routes(app, store, worker, projects, compile_document, too
         result = study["result"]
         if study["status"] != "completed" or not result or not result["gate"]["passed"]:
             raise HTTPException(409, "study has no candidate that passed release validation")
+        expected_base = result.get("base_version") or study.get("base_version")
+        if expected_base and result.get("selected_version") == expected_base:
+            raise HTTPException(409, "study retained the baseline version; no new candidate to adopt")
         return store.publish(
             selected_scope,
             result["selected_version"],
             expected_revision=body.release_revision,
-            expected_base=result["base_version"],
+            expected_base=expected_base,
             reason="manual validated candidate",
             evidence={"study_id": body.study_id, "gate": result["gate"]},
         )

@@ -449,3 +449,47 @@ async def test_responses_api_mode_handles_output_limit(connection):
         await provider.complete(ModelRequest([{"role": "user", "content": "long"}]))
     assert caught.value.code == "output_limit"
     assert caught.value.usage.output_tokens == 64
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_code"),
+    [
+        ({"status": "failed", "error": {"code": "server_error", "message": "upstream crash"}}, "upstream"),
+        ({"status": "cancelled", "output": []}, "upstream"),
+        ({"status": "incomplete", "incomplete_details": {"reason": "content_filter"}, "output": []}, "content_filter"),
+        ({"status": "incomplete", "incomplete_details": {"reason": "provider_timeout"}, "output": []}, "invalid_response"),
+    ],
+)
+async def test_responses_api_mode_raises_on_failed_cancelled_and_unknown_incomplete(connection, payload, expected_code):
+    config = connection.model_copy(update={"api_mode": "responses"})
+
+    def handle(_request):
+        return httpx.Response(200, json=payload)
+
+    provider = OpenAICompatibleProvider(config, transport=httpx.MockTransport(handle))
+    with pytest.raises(ProviderError) as caught:
+        await provider.complete(ModelRequest([{"role": "user", "content": "hi"}]))
+    assert caught.value.code == expected_code
+
+
+@pytest.mark.parametrize(
+    ("event_type", "response_obj", "expected_code"),
+    [
+        ("response.failed", {"status": "failed", "error": {"code": "rate_limit", "message": "throttled"}}, "upstream"),
+        ("response.cancelled", {"status": "cancelled"}, "upstream"),
+        ("response.incomplete", {"status": "incomplete", "incomplete_details": {"reason": "content_filter"}}, "content_filter"),
+        ("response.incomplete", {"status": "incomplete", "incomplete_details": {"reason": "provider_timeout"}}, "incomplete_stream"),
+    ],
+)
+async def test_responses_api_stream_raises_on_terminal_failure_events(connection, event_type, response_obj, expected_code):
+    config = connection.model_copy(update={"api_mode": "responses"})
+    sse = f"data: {json.dumps({'type': event_type, 'response': response_obj})}\n\n"
+
+    def handle(_request):
+        return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    provider = OpenAICompatibleProvider(config, transport=httpx.MockTransport(handle))
+    with pytest.raises(ProviderError) as caught:
+        async for _chunk in provider.stream(ModelRequest([{"role": "user", "content": "hi"}])):
+            pass
+    assert caught.value.code == expected_code

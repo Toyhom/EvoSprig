@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
@@ -18,6 +19,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from render import ensure_demo_assets, render_blockout_previs, render_keyframe
 
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
+
+
+def _png_data_uri(path: Path) -> str:
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
 def create_renderer(state: Path, artifacts: Path, token: str, base_url: str = "http://127.0.0.1:18890"):
@@ -45,9 +51,11 @@ def create_renderer(state: Path, artifacts: Path, token: str, base_url: str = "h
         revised = take >= 2 or bool(shot_package.get("applied_fixes"))
         previs_name = f"{job_id}-previs.png"
         frame_name = f"{job_id}-take{take}.png"
-        render_blockout_previs(artifacts / previs_name)
+        previs_path = artifacts / previs_name
+        frame_path = artifacts / frame_name
+        render_blockout_previs(previs_path)
         render_keyframe(
-            artifacts / frame_name,
+            frame_path,
             take=take,
             title=str(storyboard.get("title") or "WATERFRONT CAMPUS WALKTHROUGH")[:36].upper(),
             caption=str(shot_package.get("summary") or "3D render pass")[:56],
@@ -77,6 +85,18 @@ def create_renderer(state: Path, artifacts: Path, token: str, base_url: str = "h
                     "uri": f"{base_url.rstrip('/')}/artifacts/{frame_name}",
                     "media_type": "image/png",
                     "label": f"Take {take} · Render Frame",
+                },
+            ],
+            "review_images": [
+                {
+                    "uri": _png_data_uri(previs_path),
+                    "media_type": "image/png",
+                    "label": "3D White-Box Blockout",
+                },
+                {
+                    "uri": _png_data_uri(frame_path),
+                    "media_type": "image/png",
+                    "label": f"Take {take} Render",
                 },
             ],
             "metrics": {"take": take, "revised": revised, "resolution": "1280x720"},

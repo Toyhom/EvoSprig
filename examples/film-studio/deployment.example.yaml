@@ -21,11 +21,15 @@ models:
     api_key_env: EVOSPRIG_VISION_API_KEY
     base_url: https://api.compatible-provider.example/v1
     model: vision-reviewer
+    capabilities:
+      - text
+      - structured_output
+      - vision
     timeout_seconds: 300
 tools:
   film.render:
     auth_env: EVOSPRIG_RENDER_TOKEN
-    description: Render 3D scene pass and return preview frames plus candidate MP4 clip
+    description: Render 3D scene pass and return preview frames, vision review images, and candidate MP4 clip
     endpoint: http://127.0.0.1:18890/jobs
     kind: external_http
     name: film.render
@@ -52,6 +56,8 @@ tools:
         film:
           type: object
         frames:
+          type: array
+        review_images:
           type: array
         metrics:
           type: object

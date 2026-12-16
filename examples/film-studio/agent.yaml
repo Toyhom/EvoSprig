@@ -1,31 +1,61 @@
 execution:
   allow_side_effects: true
-  max_model_calls: 28
+  max_model_calls: 36
   max_output_tokens: 8192
   max_parallel_nodes: 1
   max_parallel_tools: 1
-  max_steps: 56
-  max_total_tokens: 180000
+  max_steps: 80
+  max_total_tokens: 220000
   timeout_seconds: 3600.0
 graph:
   edges:
+  - source: approval_gate
+    target: final_cut
+    when: true
   - source: director
     target: modeler
-    when: null
-  - source: human_gate
-    target: final_cut
     when: null
   - source: modeler
     target: production_loop
     when: null
   - source: production_loop
-    target: human_gate
+    target: approval_gate
     when: null
   - source: screenwriter
     target: director
     when: null
   entry: screenwriter
   nodes:
+    approval_gate:
+      body: null
+      branches: {}
+      condition:
+        left:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.approved
+        op: truthy
+        right: null
+      inputs: {}
+      instructions: ''
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: null
+      output_schema:
+        properties:
+          value:
+            type: boolean
+        required:
+        - value
+        type: object
+      response_format: text
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: condition
+      until: null
     director:
       body: null
       branches: {}
@@ -35,6 +65,10 @@ graph:
           default: null
           optional: false
           ref: input.brief
+        duration_seconds:
+          default: 60
+          optional: true
+          ref: input.duration_seconds
         script:
           default: null
           optional: false
@@ -49,6 +83,8 @@ graph:
       output_schema:
         properties:
           hud_policy:
+            type: string
+          primary_landmark:
             type: string
           shots:
             items:
@@ -80,8 +116,13 @@ graph:
             type: array
           title:
             type: string
+          total_duration_seconds:
+            type: number
         required:
         - title
+        - primary_landmark
+        - total_duration_seconds
+        - hud_policy
         - shots
         type: object
       response_format: json
@@ -100,7 +141,7 @@ graph:
         approval:
           default: null
           optional: false
-          ref: nodes.human_gate.output
+          ref: nodes.production_loop.output.approval
         film:
           default: null
           optional: false
@@ -170,56 +211,6 @@ graph:
       tool_errors: raise
       tools: []
       type: transform
-      until: null
-    human_gate:
-      body: null
-      branches: {}
-      condition: null
-      inputs:
-        film:
-          default: null
-          optional: false
-          ref: nodes.production_loop.output.render_output.film
-        frames:
-          default: null
-          optional: false
-          ref: nodes.production_loop.output.render_output.frames
-        review:
-          default: ''
-          optional: true
-          ref: nodes.production_loop.output.verdict_summary
-        score:
-          default: null
-          optional: false
-          ref: nodes.production_loop.output.score
-        title:
-          default: null
-          optional: false
-          ref: nodes.screenwriter.output.title
-      instructions: ''
-      items: null
-      join: all
-      max_items: 32
-      max_iterations: 1
-      model: null
-      output_schema:
-        additionalProperties: false
-        properties:
-          decision:
-            enum:
-            - approve
-            - revise
-          notes:
-            type: string
-        required:
-        - decision
-        - notes
-        type: object
-      response_format: text
-      tool: null
-      tool_errors: raise
-      tools: []
-      type: human
       until: null
     modeler:
       body: null
@@ -307,17 +298,152 @@ graph:
     production_loop:
       body:
         edges:
+        - source: approval_verdict
+          target: verdict
+          when: null
+        - source: human_gate
+          target: approval_verdict
+          when: null
+        - source: quality_check
+          target: human_gate
+          when: true
+        - source: quality_check
+          target: verdict
+          when: false
         - source: renderer
           target: reviewer
           when: null
         - source: reviewer
-          target: verdict
+          target: quality_check
           when: null
         - source: scene_builder
           target: renderer
           when: null
         entry: scene_builder
         nodes:
+          approval_verdict:
+            body: null
+            branches: {}
+            condition:
+              left:
+                default: null
+                optional: false
+                ref: nodes.human_gate.output.decision
+              op: eq
+              right:
+                value: approve
+            inputs: {}
+            instructions: ''
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: null
+            output_schema:
+              properties:
+                value:
+                  type: boolean
+              required:
+              - value
+              type: object
+            response_format: text
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: condition
+            until: null
+          human_gate:
+            body: null
+            branches: {}
+            condition: null
+            inputs:
+              accepted:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.accepted
+              film:
+                default: null
+                optional: false
+                ref: nodes.renderer.output.film
+              frames:
+                default: null
+                optional: false
+                ref: nodes.renderer.output.frames
+              review:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.verdict_summary
+              score:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.score
+              title:
+                default: null
+                optional: false
+                ref: input.script.title
+            instructions: ''
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: null
+            output_schema:
+              additionalProperties: false
+              properties:
+                decision:
+                  default: approve
+                  oneOf:
+                  - const: approve
+                    title: 批准成片
+                  - const: revise
+                    title: 打回修改
+                  title: 审片决定
+                notes:
+                  default: ''
+                  description: 选择“打回修改”时将携带此意见回到制作循环重拍；选择“批准成片”时可填放行备注。
+                  title: 修改意见 / 备注
+                  type: string
+              required:
+              - decision
+              - notes
+              title: 成片人工审片
+              type: object
+            response_format: text
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: human
+            until: null
+          quality_check:
+            body: null
+            branches: {}
+            condition:
+              left:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.accepted
+              op: truthy
+              right: null
+            inputs: {}
+            instructions: ''
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: null
+            output_schema:
+              properties:
+                value:
+                  type: boolean
+              required:
+              - value
+              type: object
+            response_format: text
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: condition
+            until: null
           renderer:
             body: null
             branches: {}
@@ -377,9 +503,24 @@ graph:
                   type: string
                 metrics:
                   type: object
+                review_images:
+                  items:
+                    properties:
+                      label:
+                        type: string
+                      media_type:
+                        type: string
+                      uri:
+                        type: string
+                    required:
+                    - uri
+                    - media_type
+                    type: object
+                  type: array
               required:
               - job_id
               - film
+              - review_images
               type: object
             response_format: text
             tool: render
@@ -391,11 +532,17 @@ graph:
             body: null
             branches: {}
             condition: null
+            image_inputs:
+            - review_images
             inputs:
-              render_output:
+              render_metrics:
+                default: {}
+                optional: true
+                ref: nodes.renderer.output.metrics
+              review_images:
                 default: null
                 optional: false
-                ref: nodes.renderer.output
+                ref: nodes.renderer.output.review_images
               scene_layout:
                 default: null
                 optional: false
@@ -449,6 +596,10 @@ graph:
             branches: {}
             condition: null
             inputs:
+              human_notes:
+                default: ''
+                optional: true
+                ref: input.human_notes
               previous_issues:
                 default: []
                 optional: true
@@ -510,6 +661,18 @@ graph:
                 default: null
                 optional: false
                 ref: nodes.reviewer.output.accepted
+              approval:
+                default: {}
+                optional: true
+                ref: nodes.human_gate.output
+              approved:
+                default: false
+                optional: true
+                ref: nodes.approval_verdict.output.value
+              human_notes:
+                default: ''
+                optional: true
+                ref: nodes.human_gate.output.notes
               issues:
                 default: []
                 optional: true
@@ -548,7 +711,7 @@ graph:
                 ref: nodes.reviewer.output.verdict_summary
             instructions: ''
             items: null
-            join: all
+            join: selected
             max_items: 32
             max_iterations: 1
             model: null
@@ -558,13 +721,25 @@ graph:
             tool: null
             tool_errors: raise
             tools: []
-            type: transform
+            type: join
             until: null
         output:
           accepted:
             default: null
             optional: false
             ref: nodes.verdict.output.accepted
+          approval:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.approval
+          approved:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.approved
+          human_notes:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.human_notes
           issues:
             default: null
             optional: false
@@ -606,6 +781,10 @@ graph:
       inputs:
         accepted:
           value: false
+        approved:
+          value: false
+        human_notes:
+          value: ''
         issues:
           value: []
         revision_notes:
@@ -639,7 +818,7 @@ graph:
         left:
           default: null
           optional: false
-          ref: input.accepted
+          ref: input.approved
         op: truthy
         right: null
     screenwriter:
@@ -781,6 +960,7 @@ models:
     requires:
     - text
     - structured_output
+    - vision
   writer:
     binding: main
     requires:

@@ -336,7 +336,18 @@ class OpenAICompatibleProvider:
                 if in_tok is None or out_tok is None:
                     raise ValueError("incomplete usage")
                 usage = Usage(int(in_tok), int(out_tok))
-            if body.get("status") == "incomplete":
+            status = body.get("status")
+            if status == "failed":
+                err = body.get("error")
+                msg = (
+                    str(err.get("message") or err.get("code") or "model response failed")
+                    if isinstance(err, dict)
+                    else "model response failed"
+                )
+                raise ProviderError("upstream", msg, usage=usage)
+            if status in {"cancelled", "canceled"}:
+                raise ProviderError("upstream", "model response was cancelled", usage=usage)
+            if status == "incomplete":
                 reason = (body.get("incomplete_details") or {}).get("reason")
                 if reason == "max_output_tokens":
                     raise ProviderError(
@@ -344,6 +355,15 @@ class OpenAICompatibleProvider:
                     )
                 if reason == "content_filter":
                     raise ProviderError("content_filter", "provider filtered the response", usage=usage)
+                raise ProviderError(
+                    "invalid_response",
+                    f"model response ended incomplete ({reason or 'unknown'})",
+                    usage=usage,
+                )
+            if status is not None and status != "completed":
+                raise ProviderError(
+                    "invalid_response", f"unexpected responses status: {status}", usage=usage
+                )
             texts: list[str] = []
             calls: list[ToolCall] = []
             raw_tool_calls: list[dict] = []
@@ -458,6 +478,16 @@ class OpenAICompatibleProvider:
                                         }
                                     ],
                                 }
+                            elif etype in {"response.failed", "error"}:
+                                err = (body.get("response") or {}).get("error") or body.get("error")
+                                msg = (
+                                    str(err.get("message") or err.get("code") or "model stream failed")
+                                    if isinstance(err, dict)
+                                    else "model stream failed"
+                                )
+                                raise ProviderError("upstream", msg)
+                            elif etype in {"response.cancelled", "response.canceled"}:
+                                raise ProviderError("upstream", "model stream was cancelled")
                             elif etype == "response.incomplete":
                                 reason = ((body.get("response") or {}).get("incomplete_details") or {}).get(
                                     "reason"
@@ -466,11 +496,26 @@ class OpenAICompatibleProvider:
                                     raise ProviderError(
                                         "output_limit", "model stream reached its output limit"
                                     )
+                                if reason == "content_filter":
+                                    raise ProviderError(
+                                        "content_filter", "provider filtered the response"
+                                    )
                                 raise ProviderError(
-                                    "incomplete_stream", "model stream ended incomplete"
+                                    "incomplete_stream",
+                                    f"model stream ended incomplete ({reason or 'unknown'})",
                                 )
                             elif etype == "response.completed":
-                                raw_usage = (body.get("response") or {}).get("usage")
+                                completed_resp = body.get("response") or {}
+                                resp_status = completed_resp.get("status")
+                                if resp_status == "failed":
+                                    raise ProviderError("upstream", "model stream failed")
+                                if resp_status in {"cancelled", "canceled"}:
+                                    raise ProviderError("upstream", "model stream was cancelled")
+                                if resp_status == "incomplete":
+                                    raise ProviderError(
+                                        "incomplete_stream", "model stream ended incomplete"
+                                    )
+                                raw_usage = completed_resp.get("usage")
                                 if isinstance(raw_usage, dict):
                                     in_tok = int(
                                         raw_usage.get("input_tokens", raw_usage.get("prompt_tokens", 0))

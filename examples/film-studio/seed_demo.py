@@ -1,29 +1,34 @@
 """Seed an offline-replayable EvoSprig workspace for Film Studio.
 
-Runs the real EvoSprig Runtime (with deterministic scripted role & render handlers)
-to populate authentic checkpoints across Screenwriter -> Director -> Modeler (3D white-box
-previs) -> Production Loop (Take 1 rejected 0.64 -> Take 2 calibrated 0.92) -> Human Gate
--> Final Cut, plus a Director self-evolution study (`v1 -> v2`) inside the workspace stores.
+Runs the real EvoSprig Runtime with standard MockProvider instances and standard tool
+bindings so paused runs are resumable across processes by `evosprig serve`. Registers
+the multi-dimensional `eval-suite.json` without fabricating evolution scores; pass
+`--run-live-evolution` with a configured API key to execute a real evolution study.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import shutil
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import yaml
+
+from evosprig.config import make_models
 from evosprig.core.journal import Scope
 from evosprig.core.protocols import ModelResponse, Tool, ToolRegistry, Usage
 from evosprig.core.runtime import Runtime
 from evosprig.core.spec import canonical_json, load_spec
-from evosprig.core.version import compile_agent, compile_snapshot
+from evosprig.core.version import compile_agent
+from evosprig.evaluation.slice import slice_spec_for_metric
 from evosprig.evaluation.suite import EvalSuite
-from evosprig.evolution.study import StudyConfig
+from evosprig.evolution.study import StudyConfig, execute_study
 from evosprig.plugins import sqlite_checkpoint
+from evosprig.plugins.external_http import ExternalHTTPConfig
 from evosprig.plugins.mock import MockProvider
 from evosprig.plugins.sqlite_journal import SQLiteJournal
 from evosprig.plugins.sqlite_projects import ProjectStore
@@ -32,250 +37,217 @@ from render import ensure_demo_assets
 
 HERE = Path(__file__).resolve().parent
 
-EVOLVED_DIRECTOR_PROMPT = """You are the Director in a multi-agent film studio built on EvoSprig.
 
-Translate the approved script into a shot-by-shot camera storyboard for 3D previsualization and rendering:
-1. Specify shot ID, act name, duration in seconds, camera trajectory, focal subject, lighting state, and HUD caption.
-2. Keep shot transitions spatially continuous along a single coherent map so the camera flows naturally between landmarks.
-3. Enforce a landmark proportion checklist (7-bay facade ratio, crown-to-tower height ratio) and planar water-reflection anchor on waterfront shots.
-4. Reserve a safe-zone HUD margin >= 6% at bottom-left so minimap and title overlays never collide with hero architecture.
-5. Attach explicit geometric and framing acceptance criteria to each shot for the downstream Modeler and Reviewer.
-
-Return valid JSON matching the required output schema.
-"""
+def _png_data_uri(path: Path) -> str:
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
 
 
-class ScriptedCrewProvider(MockProvider):
-    """Deterministic multi-role studio responses exercising a real 2-take revision loop."""
+def _build_demo_providers(project_id: str) -> dict[str, MockProvider]:
+    """Use standard MockProvider instances (resumable across processes via restore_models)."""
+    base = f"/api/projects/{project_id}/media"
 
-    def __init__(self, project_id: str = "film-studio"):
-        super().__init__()
-        self.project_id = project_id
-        self.builder_take = 0
-        self.reviewer_take = 0
+    screenwriter_payload = {
+        "title": "滨水科研园区三维漫游与建筑结构展示",
+        "logline": "从主楼尖塔起飞，串联跨河连廊与三院区轴线，再以结构拆解回溯比例校准过程。",
+        "factual_anchors": [
+            "主楼高度 116m，立面 7 列玻璃幕墙，顶部阶梯冠冕与尖塔",
+            "跨河桁架连廊横跨主河道，水面呈现对称倒影",
+            "左下角保留安全区定位小地图与双语地标字幕",
+        ],
+        "acts": [
+            {
+                "act": "Act 1",
+                "headline": "地标起飞 · 全景总览",
+                "narration": "从主楼尖塔拉远，整片滨水科研园区沿河轴线徐徐展开。",
+                "duration_seconds": 14,
+            },
+            {
+                "act": "Act 2",
+                "headline": "连廊穿越 · 水面光影",
+                "narration": "镜头低空掠过跨河桁架连廊与河面，呈现建筑群与水景对称倒影。",
+                "duration_seconds": 18,
+            },
+            {
+                "act": "Act 3",
+                "headline": "结构拆解 · 比例校准",
+                "narration": "切入结构标线视图，逐项对照白模比例、立面面宽与安全区字幕。",
+                "duration_seconds": 16,
+            },
+            {
+                "act": "Act 4",
+                "headline": "暮色入夜 · 全景定格",
+                "narration": "天光切入暮色，建筑立面灯光依次点亮，拉升至园区全景落版。",
+                "duration_seconds": 12,
+            },
+        ],
+    }
 
-    async def complete(self, request):
-        self.requests.append(request)
-        system_prompt = str(request.messages[0].get("content") or "")
+    director_payload = {
+        "title": "滨水科研园区三维漫游与建筑结构展示",
+        "primary_landmark": "滨水科研主楼与跨河桁架连廊",
+        "total_duration_seconds": 60,
+        "hud_policy": "bottom-left safe-zone margin >= 6%, bilingual caption <= 14 chars",
+        "shots": [
+            {
+                "id": "shot-01",
+                "act": "Act 1",
+                "duration_seconds": 14,
+                "camera": "High crane pull-back from main tower spire to full waterfront panorama",
+                "subject": "Main research tower & central green axis",
+                "lighting": "Clear morning daylight",
+                "caption": "主楼地标 · 园区全景",
+                "checks": ["7-bay tower facade width ratio", "spire silhouette proportion"],
+            },
+            {
+                "id": "shot-02",
+                "act": "Act 2",
+                "duration_seconds": 18,
+                "camera": "Low glide beneath cross-river truss corridor skimming water surface",
+                "subject": "Cross-river truss bridge & symmetric river reflection",
+                "lighting": "Crisp sky with planar water reflection",
+                "caption": "跨河连廊 · 水面倒影",
+                "checks": ["planar water reflection visible", "truss diagonal alignment"],
+            },
+            {
+                "id": "shot-03",
+                "act": "Act 3",
+                "duration_seconds": 16,
+                "camera": "Orthographic elevation check against 3D white-box blockout anchors",
+                "subject": "Facade elevation & crown calibration",
+                "lighting": "Architectural twilight slate",
+                "caption": "结构校准 · 白模对照",
+                "checks": ["blockout anchors aligned", "HUD inside safe-zone"],
+            },
+            {
+                "id": "shot-04",
+                "act": "Act 4",
+                "duration_seconds": 12,
+                "camera": "Slow twilight ascent revealing illuminated campus skyline",
+                "subject": "Full waterfront campus at dusk",
+                "lighting": "Warm architectural lights at blue hour",
+                "caption": "昼夜光影 · 全景定格",
+                "checks": ["smooth dusk transition", "clean closing title"],
+            },
+        ],
+    }
 
-        if "You are the Screenwriter" in system_prompt:
-            payload = {
-                "title": "滨水科研园区三维漫游与建筑结构展示",
-                "logline": "从主楼尖塔起飞，串联跨河连廊与三院区轴线，再以结构拆解回溯比例校准过程。",
-                "factual_anchors": [
-                    "主楼高度 116m，立面 7 列玻璃幕墙，顶部阶梯冠冕与尖塔",
-                    "跨河桁架连廊横跨主河道，水面呈现对称倒影",
-                    "左下角保留安全区定位小地图与双语地标字幕",
-                ],
-                "acts": [
-                    {
-                        "act": "Act 1",
-                        "headline": "地标起飞 · 全景总览",
-                        "narration": "从主楼尖塔拉远，整片滨水科研园区沿河轴线徐徐展开。",
-                        "duration_seconds": 14,
-                    },
-                    {
-                        "act": "Act 2",
-                        "headline": "连廊穿越 · 水面光影",
-                        "narration": "镜头低空掠过跨河桁架连廊与河面，呈现建筑群与水景对称倒影。",
-                        "duration_seconds": 18,
-                    },
-                    {
-                        "act": "Act 3",
-                        "headline": "结构拆解 · 比例校准",
-                        "narration": "切入结构标线视图，逐项对照白模比例、立面面宽与安全区字幕。",
-                        "duration_seconds": 16,
-                    },
-                    {
-                        "act": "Act 4",
-                        "headline": "暮色入夜 · 全景定格",
-                        "narration": "天光切入暮色，建筑立面灯光依次点亮，拉升至园区全景落版。",
-                        "duration_seconds": 12,
-                    },
-                ],
-            }
-            return ModelResponse(
-                text=json.dumps(payload, ensure_ascii=False),
-                usage=Usage(840, 410),
-                model="studio-writer",
-            )
+    modeler_payload = {
+        "stage_summary": "完成园区 3D 白模预演：锁定 7 列玻璃幕墙主楼（116m）、跨河双桁架连廊与 6 点连续运镜机位，安全净空 >= 12m。",
+        "blockout_mode": "clay-whitebox-3d",
+        "previs": {
+            "uri": f"{base}/previs-blockout.png",
+            "media_type": "image/png",
+            "label": "3D 白模预演 · Modeler Blockout",
+        },
+        "landmarks": [
+            {
+                "name": "科研主楼",
+                "dimensions": "面宽 42m × 进深 30m（7 列幕墙）",
+                "elevation": "主楼 88m + 阶梯冠冕 10m + 尖塔至 116m",
+                "anchor_notes": "轴线居中，作为起飞与全景落版基准锚点",
+            },
+            {
+                "name": "跨河桁架连廊",
+                "dimensions": "主跨 180m × 净高 8.5m",
+                "elevation": "河面标高 +14m",
+                "anchor_notes": "左右双翼对称衔接两岸建筑群，预留镜面水反射区",
+            },
+            {
+                "name": "滨水天际线组团",
+                "dimensions": "东西两侧共 6 栋配套院区体块",
+                "elevation": "36m–62m 阶梯退台",
+                "anchor_notes": "不遮挡主楼轮廓与左下角字幕安全区",
+            },
+        ],
+        "camera_waypoints": [
+            {"shot_id": "shot-01", "position": "CAM-1 (0, -180, 92)", "target": "主楼尖塔", "clearance": "22m"},
+            {"shot_id": "shot-02", "position": "CAM-4 (0, -95, 18)", "target": "跨河连廊中轴", "clearance": "14m"},
+            {"shot_id": "shot-04", "position": "CAM-6 (140, -210, 74)", "target": "园区全景", "clearance": "35m"},
+        ],
+    }
 
-        if "You are the Director" in system_prompt:
-            payload = {
-                "title": "滨水科研园区三维漫游与建筑结构展示",
-                "hud_policy": "bottom-left safe-zone margin >= 6%, bilingual caption <= 14 chars",
-                "shots": [
-                    {
-                        "id": "shot-01",
-                        "act": "Act 1",
-                        "duration_seconds": 14,
-                        "camera": "High crane pull-back from main tower spire to full waterfront panorama",
-                        "subject": "Main research tower & central green axis",
-                        "lighting": "Clear morning daylight",
-                        "caption": "主楼地标 · 园区全景",
-                        "checks": ["7-bay tower facade width ratio", "spire silhouette proportion"],
-                    },
-                    {
-                        "id": "shot-02",
-                        "act": "Act 2",
-                        "duration_seconds": 18,
-                        "camera": "Low glide beneath cross-river truss corridor skimming water surface",
-                        "subject": "Cross-river truss bridge & symmetric river reflection",
-                        "lighting": "Crisp sky with planar water reflection",
-                        "caption": "跨河连廊 · 水面倒影",
-                        "checks": ["planar water reflection visible", "truss diagonal alignment"],
-                    },
-                    {
-                        "id": "shot-03",
-                        "act": "Act 3",
-                        "duration_seconds": 16,
-                        "camera": "Orthographic elevation check against 3D white-box blockout anchors",
-                        "subject": "Facade elevation & crown calibration",
-                        "lighting": "Architectural twilight slate",
-                        "caption": "结构校准 · 白模对照",
-                        "checks": ["blockout anchors aligned", "HUD inside safe-zone"],
-                    },
-                    {
-                        "id": "shot-04",
-                        "act": "Act 4",
-                        "duration_seconds": 12,
-                        "camera": "Slow twilight ascent revealing illuminated campus skyline",
-                        "subject": "Full waterfront campus at dusk",
-                        "lighting": "Warm architectural lights at blue hour",
-                        "caption": "昼夜光影 · 全景定格",
-                        "checks": ["smooth dusk transition", "clean closing title"],
-                    },
-                ],
-            }
-            return ModelResponse(
-                text=json.dumps(payload, ensure_ascii=False),
-                usage=Usage(1120, 560),
-                model="studio-director",
-            )
+    builder_take1 = {
+        "take": 1,
+        "render_profile": "twilight-architectural-v1",
+        "summary": "生成首轮镜头资产：完成主楼玻璃材质、连廊灯光与四段航拍机位装配。",
+        "look_dev": {
+            "tower_bays": 6,
+            "tower_width_scale": 1.08,
+            "spire_height_scale": 0.72,
+            "planar_water_reflection": False,
+            "hud_safe_margin_pct": 2.0,
+        },
+        "applied_fixes": [],
+    }
+    builder_take2 = {
+        "take": 2,
+        "render_profile": "twilight-architectural-v2",
+        "summary": "按审片意见修订：对齐白模收窄主楼面宽 8% 补齐 7 列幕墙、开启河面镜面反射并将 HUD 移入安全区。",
+        "look_dev": {
+            "tower_bays": 7,
+            "tower_width_scale": 1.0,
+            "spire_height_scale": 1.0,
+            "planar_water_reflection": True,
+            "hud_safe_margin_pct": 6.5,
+        },
+        "applied_fixes": [
+            "对照 3D 白模将主楼立面面宽收窄 8%，补齐 7 列幕墙与尖塔高宽比",
+            "为跨河桁架连廊与主楼开启河面平面反射层（planar_water_reflection: true）",
+            "将左下角定位小地图 HUD 边距上调至 6.5% 避让边缘裁切区",
+        ],
+    }
 
-        if "You are the 3D Modeler" in system_prompt:
-            base = f"/api/projects/{self.project_id}/media"
-            payload = {
-                "stage_summary": "完成园区 3D 白模预演：锁定 7 列玻璃幕墙主楼（116m）、跨河双桁架连廊与 6 点连续运镜机位，安全净空 >= 12m。",
-                "blockout_mode": "clay-whitebox-3d",
-                "previs": {
-                    "uri": f"{base}/previs-blockout.png",
-                    "media_type": "image/png",
-                    "label": "3D 白模预演 · Modeler Blockout",
-                },
-                "landmarks": [
-                    {
-                        "name": "科研主楼",
-                        "dimensions": "面宽 42m × 进深 30m（7 列幕墙）",
-                        "elevation": "主楼 88m + 阶梯冠冕 10m + 尖塔至 116m",
-                        "anchor_notes": "轴线居中，作为起飞与全景落版基准锚点",
-                    },
-                    {
-                        "name": "跨河桁架连廊",
-                        "dimensions": "主跨 180m × 净高 8.5m",
-                        "elevation": "河面标高 +14m",
-                        "anchor_notes": "左右双翼对称衔接两岸建筑群，预留镜面水反射区",
-                    },
-                    {
-                        "name": "滨水天际线组团",
-                        "dimensions": "东西两侧共 6 栋配套院区体块",
-                        "elevation": "36m–62m 阶梯退台",
-                        "anchor_notes": "不遮挡主楼轮廓与左下角字幕安全区",
-                    },
-                ],
-                "camera_waypoints": [
-                    {"shot_id": "shot-01", "position": "CAM-1 (0, -180, 92)", "target": "主楼尖塔", "clearance": "22m"},
-                    {"shot_id": "shot-02", "position": "CAM-4 (0, -95, 18)", "target": "跨河连廊中轴", "clearance": "14m"},
-                    {"shot_id": "shot-04", "position": "CAM-6 (140, -210, 74)", "target": "园区全景", "clearance": "35m"},
-                ],
-            }
-            return ModelResponse(
-                text=json.dumps(payload, ensure_ascii=False),
-                usage=Usage(1280, 620),
-                model="studio-modeler",
-            )
+    reviewer_take1 = {
+        "accepted": False,
+        "score": 0.64,
+        "verdict_summary": "首轮打回返工（0.64）：主楼面宽较白模偏宽约 8% 且尖塔偏矮，跨河连廊缺少水面反射，左下角 HUD 贴边越界。",
+        "issues": [
+            "主楼立面宽度偏宽 8%（仅 6 列幕墙），偏离建模师 7 列白模锚点",
+            "河面未渲染主楼与跨河连廊倒影，水面质感偏平",
+            "左下角 HUD 边距仅 2%，超出安全区存在边缘裁切风险",
+        ],
+        "revision_notes": "请对照 3D 白模将主楼面宽收窄 8% 改为 7 列幕墙并抬高尖塔比例；开启河面平面倒影；将左下角小地图 HUD 内缩至 >= 6% 安全区。",
+    }
+    reviewer_take2 = {
+        "accepted": True,
+        "score": 0.92,
+        "verdict_summary": "第二轮审片通过（0.92）：主楼 7 列幕墙与尖塔比例与 3D 白模完全贴合，河面与连廊倒影自然，安全区与比例检查全绿。",
+        "issues": [],
+        "revision_notes": "",
+    }
 
-        if "You are the Scene Builder" in system_prompt:
-            self.builder_take += 1
-            if self.builder_take == 1:
-                payload = {
-                    "take": 1,
-                    "render_profile": "twilight-architectural-v1",
-                    "summary": "生成首轮镜头资产：完成主楼玻璃材质、连廊灯光与四段航拍机位装配。",
-                    "look_dev": {
-                        "tower_bays": 6,
-                        "tower_width_scale": 1.08,
-                        "spire_height_scale": 0.72,
-                        "planar_water_reflection": False,
-                        "hud_safe_margin_pct": 2.0,
-                    },
-                    "applied_fixes": [],
-                }
-                return ModelResponse(
-                    text=json.dumps(payload, ensure_ascii=False),
-                    usage=Usage(1940, 1280),
-                    model="studio-artist",
-                )
-            payload = {
-                "take": 2,
-                "render_profile": "twilight-architectural-v2",
-                "summary": "按审片意见修订：对齐白模收窄主楼面宽 8% 补齐 7 列幕墙、开启河面镜面反射并将 HUD 移入安全区。",
-                "look_dev": {
-                    "tower_bays": 7,
-                    "tower_width_scale": 1.0,
-                    "spire_height_scale": 1.0,
-                    "planar_water_reflection": True,
-                    "hud_safe_margin_pct": 6.5,
-                },
-                "applied_fixes": [
-                    "对照 3D 白模将主楼立面面宽收窄 8%，补齐 7 列幕墙与尖塔高宽比",
-                    "为跨河桁架连廊与主楼开启河面平面反射层（planar_water_reflection: true）",
-                    "将左下角定位小地图 HUD 边距上调至 6.5% 避让边缘裁切区",
-                ],
-            }
-            return ModelResponse(
-                text=json.dumps(payload, ensure_ascii=False),
-                usage=Usage(2180, 1340),
-                model="studio-artist",
-            )
-
-        if "You are the Quality Reviewer" in system_prompt:
-            self.reviewer_take += 1
-            if self.reviewer_take == 1:
-                payload = {
-                    "accepted": False,
-                    "score": 0.64,
-                    "verdict_summary": "首轮打回返工（0.64）：主楼面宽较白模偏宽约 8% 且尖塔偏矮，跨河连廊缺少水面反射，左下角 HUD 贴边越界。",
-                    "issues": [
-                        "主楼立面宽度偏宽 8%（仅 6 列幕墙），偏离建模师 7 列白模锚点",
-                        "河面未渲染主楼与跨河连廊倒影，水面质感偏平",
-                        "左下角 HUD 边距仅 2%，超出安全区存在边缘裁切风险",
-                    ],
-                    "revision_notes": "请对照 3D 白模将主楼面宽收窄 8% 改为 7 列幕墙并抬高尖塔比例；开启河面平面倒影；将左下角小地图 HUD 内缩至 >= 6% 安全区。",
-                }
-                return ModelResponse(
-                    text=json.dumps(payload, ensure_ascii=False),
-                    usage=Usage(1350, 320),
-                    model="studio-reviewer",
-                )
-            payload = {
-                "accepted": True,
-                "score": 0.92,
-                "verdict_summary": "第二轮审片通过（0.92）：主楼 7 列幕墙与尖塔比例与 3D 白模完全贴合，河面与连廊倒影自然，安全区与比例检查全绿。",
-                "issues": [],
-                "revision_notes": "",
-            }
-            return ModelResponse(
-                text=json.dumps(payload, ensure_ascii=False),
-                usage=Usage(1290, 260),
-                model="studio-reviewer",
-            )
-
-        return ModelResponse(text="{}", usage=Usage(100, 20), model="studio-default")
+    return {
+        "main": MockProvider(
+            [
+                ModelResponse(json.dumps(screenwriter_payload, ensure_ascii=False), usage=Usage(840, 410), model="studio-writer"),
+                ModelResponse(json.dumps(director_payload, ensure_ascii=False), usage=Usage(1120, 560), model="studio-director"),
+                ModelResponse(json.dumps(modeler_payload, ensure_ascii=False), usage=Usage(1280, 620), model="studio-modeler"),
+            ],
+            conform_schema=True,
+        ),
+        "artist": MockProvider(
+            [
+                ModelResponse(json.dumps(builder_take1, ensure_ascii=False), usage=Usage(1940, 1280), model="studio-artist"),
+                ModelResponse(json.dumps(builder_take2, ensure_ascii=False), usage=Usage(2180, 1340), model="studio-artist"),
+            ],
+            conform_schema=True,
+        ),
+        "vision": MockProvider(
+            [
+                ModelResponse(json.dumps(reviewer_take1, ensure_ascii=False), usage=Usage(1350, 320), model="studio-reviewer"),
+                ModelResponse(json.dumps(reviewer_take2, ensure_ascii=False), usage=Usage(1290, 260), model="studio-reviewer"),
+            ],
+            conform_schema=True,
+        ),
+    }
 
 
-def _make_demo_render_tool(project_id: str) -> ToolRegistry:
+def _make_demo_render_tool(project_id: str, demo_assets: dict[str, Path]) -> ToolRegistry:
     calls = {"count": 0}
+    previs_b64 = _png_data_uri(demo_assets["previs"])
+    take1_b64 = _png_data_uri(demo_assets["take1"])
+    take2_b64 = _png_data_uri(demo_assets["take2"])
 
     def render_handler(storyboard: dict, shot_package: dict, scene_layout: dict | None = None):
         calls["count"] += 1
@@ -303,16 +275,20 @@ def _make_demo_render_tool(project_id: str) -> ToolRegistry:
                         "label": "Take 1 · 审片待修订帧（0.64）",
                     },
                 ],
+                "review_images": [
+                    {"uri": previs_b64, "media_type": "image/png", "label": "3D White-Box Blockout"},
+                    {"uri": take1_b64, "media_type": "image/png", "label": "Take 1 Draft"},
+                ],
                 "metrics": {"take": 1, "resolution": "1280x720", "fps": 30},
             }
         return {
-            "job_id": "render-take-02",
+            "job_id": f"render-take-{take:02d}",
             "duration_seconds": 60,
             "film": {
                 "uri": f"{base}/final-cut.mp4",
                 "media_type": "video/mp4",
                 "poster": f"{base}/poster.png",
-                "label": "复渲成片 · Take 2 Final Cut (720p)",
+                "label": f"复渲成片 · Take {take} Final Cut (720p)",
             },
             "frames": [
                 {
@@ -323,7 +299,7 @@ def _make_demo_render_tool(project_id: str) -> ToolRegistry:
                 {
                     "uri": f"{base}/take2-frame.png",
                     "media_type": "image/png",
-                    "label": "Take 2 · 校准成片帧（0.92）",
+                    "label": f"Take {take} · 校准成片帧（0.92）",
                 },
                 {
                     "uri": f"{base}/take1-frame.png",
@@ -331,7 +307,11 @@ def _make_demo_render_tool(project_id: str) -> ToolRegistry:
                     "label": "Take 1 · 首轮打回帧（0.64）",
                 },
             ],
-            "metrics": {"take": 2, "resolution": "1280x720", "fps": 30, "checks_passed": 27},
+            "review_images": [
+                {"uri": previs_b64, "media_type": "image/png", "label": "3D White-Box Blockout"},
+                {"uri": take2_b64, "media_type": "image/png", "label": f"Take {take} Calibrated"},
+            ],
+            "metrics": {"take": take, "resolution": "1280x720", "fps": 30, "checks_passed": 27},
         }
 
     registry = ToolRegistry()
@@ -345,6 +325,10 @@ def _make_demo_render_tool(project_id: str) -> ToolRegistry:
             side_effect="write",
         )
     )
+    # Record standard external_http tool binding so cross-process `evosprig serve` can resume paused runs.
+    profile_raw = yaml.safe_load((HERE / "deployment.example.yaml").read_text(encoding="utf-8"))
+    render_cfg = ExternalHTTPConfig.model_validate(profile_raw["tools"]["film.render"])
+    registry.bindings["film.render"] = render_cfg.model_dump(mode="json")
     return registry
 
 
@@ -357,12 +341,16 @@ def _assign_realistic_timestamps(journal: SQLiteJournal, run_id: str) -> None:
         "graph/production_loop/iteration-0/scene_builder": 10.6,
         "graph/production_loop/iteration-0/renderer": 8.4,
         "graph/production_loop/iteration-0/reviewer": 3.9,
+        "graph/production_loop/iteration-0/quality_check": 0.1,
         "graph/production_loop/iteration-0/verdict": 0.2,
         "graph/production_loop/iteration-1/scene_builder": 8.9,
         "graph/production_loop/iteration-1/renderer": 8.6,
         "graph/production_loop/iteration-1/reviewer": 3.4,
+        "graph/production_loop/iteration-1/quality_check": 0.1,
+        "graph/production_loop/iteration-1/human_gate": 2.1,
+        "graph/production_loop/iteration-1/approval_verdict": 0.1,
         "graph/production_loop/iteration-1/verdict": 0.2,
-        "graph/human_gate": 2.1,
+        "graph/approval_gate": 0.1,
         "graph/final_cut": 0.6,
     }
     cursor = datetime(2026, 12, 16, 9, 10, 0, tzinfo=timezone.utc)
@@ -404,265 +392,81 @@ def _assign_realistic_timestamps(journal: SQLiteJournal, run_id: str) -> None:
             sqlite_checkpoint.write(db, run_id, packed, blobs)
 
 
-def _seed_director_rsi_study(workspace: Path, spec, base_version) -> str:
-    """Seed a completed node-scoped RSI evolution study on `director` (`0.62 -> 0.88`)."""
+def _register_eval_suite(workspace: Path, spec, compiled) -> str:
+    """Register the real eval-suite.json in StudyStore (never writes fabricated scores)."""
     scope = Scope(spec.id)
     studies = StudyStore(workspace / "studies.sqlite")
-    studies.put(scope, base_version)
+    studies.put(scope, compiled)
+    suite_data = json.loads((HERE / "eval-suite.json").read_text(encoding="utf-8"))
+    suite = EvalSuite.model_validate(suite_data)
+    return studies.put_suite(scope, suite)
 
-    evolved_resources = dict(base_version.resources)
-    evolved_resources["director"] = EVOLVED_DIRECTOR_PROMPT
-    evolved_version = compile_snapshot(spec, evolved_resources)
-    studies.put(scope, evolved_version)
 
+async def _run_live_director_evolution(workspace: Path, spec, compiled, profile: Path, method: str = "opro") -> str:
+    """Execute a genuine live-model evolution study on `director` via execute_study()."""
+    scope = Scope(spec.id)
+    studies = StudyStore(workspace / "studies.sqlite")
+    studies.put(scope, compiled)
     suite_data = json.loads((HERE / "eval-suite.json").read_text(encoding="utf-8"))
     suite = EvalSuite.model_validate(suite_data)
     suite_id = studies.put_suite(scope, suite)
 
-    existing = studies.studies(scope)
-    if existing:
-        return existing[0]["id"]
-
+    sliced = slice_spec_for_metric(spec, suite.metric)
+    eval_spec = sliced[0] if sliced is not None else spec
+    models = make_models(eval_spec, profile, mock=False)
+    proposer = models["main"] if "main" in models else next(iter(models.values()))
     config = StudyConfig.model_validate(
         {
-            "method": "gepa",
+            "method": method,
             "target": {"node": "/graph/nodes/director", "modules": ["prompt"]},
-            "goal": {"score": 0.85, "patience": 2},
-            "rounds": 4,
+            "rounds": 2,
             "budget": {
                 "max_candidates": 6,
-                "max_evaluations": 24,
-                "max_model_calls": 40,
-                "max_total_tokens": 120000,
+                "max_evaluations": 48,
+                "max_model_calls": 96,
+                "max_total_tokens": 240000,
                 "max_seconds": 600.0,
             },
+            "gate": {"min_gain": 0.0, "min_samples": 2},
         }
-    ).model_dump()
+    )
     record = studies.create_study(
         scope,
-        base_version.version_id,
+        compiled.version_id,
         suite_id,
-        config,
-        {"models": {}, "proposer": {}, "tools": {}, "evaluation": {}, "mock": True},
+        config.model_dump(),
+        {
+            "models": Runtime(models)._engine.model_metadata(),
+            "proposer": Runtime({"proposer": proposer})._engine.model_metadata()["proposer"],
+            "tools": {},
+            "evaluation": {},
+            "mock": False,
+        },
     )
-    gen = studies.claim_study(scope, record["id"], "seed-demo")
-    t0 = time.time() - 180
-
-    trajectory = [
-        ("search", 0.62, 2, base_version.version_id),
-        ("selection", 0.62, 1, base_version.version_id),
-        ("search", 0.71, 2, "cand-1"),
-        ("selection", 0.71, 1, "cand-1"),
-        ("search", 0.77, 2, "cand-2"),
-        ("selection", 0.77, 1, "cand-2"),
-        ("search", 0.84, 2, "cand-3"),
-        ("selection", 0.84, 1, "cand-3"),
-        ("selection", 0.88, 1, evolved_version.version_id),
-    ]
-    for idx, (split, score, count, ver) in enumerate(trajectory, start=1):
-        studies.update_study(
-            scope,
-            record["id"],
-            "seed-demo",
-            gen,
-            event={
-                "sequence": idx,
-                "time": t0 + idx * 14,
-                "type": "evaluation.completed",
-                "data": {"split": split, "score": score, "count": count, "version_id": ver},
-            },
-        )
-
-    release_baseline_samples = [
-        {
-            "sample_id": "release-waterfront-park",
-            "input": suite_data["release"][0]["input"],
-            "score": 0.60,
-            "run": {
-                "status": "succeeded",
-                "output": {
-                    "storyboard": {
-                        "hud_policy": "bottom-left caption",
-                        "shots": [
-                            {"id": "shot-01", "caption": "园区主楼", "checks": ["basic framing"]},
-                            {"id": "shot-02", "caption": "河道连廊", "checks": ["bridge visible"]},
-                        ],
-                    }
-                },
-            },
-        },
-        {
-            "sample_id": "release-multi-campus",
-            "input": suite_data["release"][1]["input"],
-            "score": 0.64,
-            "run": {
-                "status": "succeeded",
-                "output": {
-                    "storyboard": {
-                        "hud_policy": "overlay corner label",
-                        "shots": [
-                            {"id": "shot-01", "caption": "三校全景", "checks": ["wide angle"]},
-                        ],
-                    }
-                },
-            },
-        },
-    ]
-    release_evolved_samples = [
-        {
-            "sample_id": "release-waterfront-park",
-            "input": suite_data["release"][0]["input"],
-            "score": 0.89,
-            "run": {
-                "status": "succeeded",
-                "output": {
-                    "storyboard": {
-                        "hud_policy": "bottom-left safe-zone margin >= 6%, bilingual caption <= 14 chars",
-                        "shots": [
-                            {
-                                "id": "shot-01",
-                                "caption": "主楼地标 · 园区全景",
-                                "checks": ["7-bay tower facade width ratio", "spire silhouette proportion"],
-                            },
-                            {
-                                "id": "shot-02",
-                                "caption": "跨河连廊 · 水面倒影",
-                                "checks": ["planar water reflection visible", "HUD inside safe-zone"],
-                            },
-                        ],
-                    }
-                },
-            },
-        },
-        {
-            "sample_id": "release-multi-campus",
-            "input": suite_data["release"][1]["input"],
-            "score": 0.87,
-            "run": {
-                "status": "succeeded",
-                "output": {
-                    "storyboard": {
-                        "hud_policy": "bottom-left safe-zone margin >= 6%, landmark ratio checklist",
-                        "shots": [
-                            {
-                                "id": "shot-01",
-                                "caption": "三校同框 · 沿河轴线",
-                                "checks": ["blockout aspect ratio", "planar reflection anchor"],
-                            },
-                        ],
-                    }
-                },
-            },
-        },
-    ]
-
-    rel_base_report = {
-        "suite_id": suite_id,
-        "split": "release",
-        "version_id": base_version.version_id,
-        "report_id": "rep-rel-base",
-        "score": 0.62,
-        "count": 2,
-        "tags": {},
-        "samples": release_baseline_samples,
-    }
-    rel_sel_report = {
-        "suite_id": suite_id,
-        "split": "release",
-        "version_id": evolved_version.version_id,
-        "report_id": "rep-rel-sel",
-        "score": 0.88,
-        "count": 2,
-        "tags": {},
-        "samples": release_evolved_samples,
-    }
-    studies.report(scope, rel_base_report)
-    studies.report(scope, rel_sel_report)
-
-    result = {
-        "selected_version": evolved_version.version_id,
-        "gate": {
-            "passed": True,
-            "gain": 0.26,
-            "reasons": ["Paired release gain +0.26 meets target threshold (0.85)."],
-        },
-        "reports": {
-            "search": {
-                "baseline": {
-                    "suite_id": suite_id,
-                    "split": "search",
-                    "version_id": base_version.version_id,
-                    "report_id": "rep-search-base",
-                    "score": 0.62,
-                    "count": 2,
-                    "tags": {},
-                },
-                "selected": {
-                    "suite_id": suite_id,
-                    "split": "search",
-                    "version_id": evolved_version.version_id,
-                    "report_id": "rep-search-sel",
-                    "score": 0.86,
-                    "count": 2,
-                    "tags": {},
-                },
-            },
-            "selection": {
-                "baseline": {
-                    "suite_id": suite_id,
-                    "split": "selection",
-                    "version_id": base_version.version_id,
-                    "report_id": "rep-sel-base",
-                    "score": 0.62,
-                    "count": 1,
-                    "tags": {},
-                },
-                "selected": {
-                    "suite_id": suite_id,
-                    "split": "selection",
-                    "version_id": evolved_version.version_id,
-                    "report_id": "rep-sel-sel",
-                    "score": 0.88,
-                    "count": 1,
-                    "tags": {},
-                },
-            },
-            "release": {
-                "baseline": {
-                    "report_id": rel_base_report["report_id"],
-                    "score": 0.62,
-                    "count": 2,
-                    "tags": {},
-                },
-                "selected": {
-                    "report_id": rel_sel_report["report_id"],
-                    "score": 0.88,
-                    "count": 2,
-                    "tags": {},
-                },
-            },
-        },
-        "method": {
-            "implementation": "gepa",
-            "stop_reason": "target_score_reached",
-            "history": [
-                {"round": 0, "label": "Base", "selection_score": 0.62},
-                {"round": 1, "label": "E1", "selection_score": 0.71},
-                {"round": 2, "label": "E2", "selection_score": 0.77},
-                {"round": 3, "label": "E3", "selection_score": 0.84},
-                {"round": 4, "label": "Release", "selection_score": 0.88},
-            ],
-        },
-        "usage": {"model_calls": 18, "input_tokens": 14200, "output_tokens": 3640, "total_tokens": 17840, "evaluations": 9},
-    }
+    gen = studies.claim_study(scope, record["id"], "live-cli")
+    result = await execute_study(
+        base=compiled,
+        suite=suite,
+        config=config,
+        models=models,
+        proposer=proposer,
+        workspace=workspace / "evaluation",
+        store=studies,
+        scope=scope,
+        job_id=record["id"],
+        mock=False,
+        on_event=lambda ev: studies.update_study(scope, record["id"], "live-cli", gen, event=ev),
+        on_usage=lambda usage: studies.update_study(scope, record["id"], "live-cli", gen, usage=usage),
+    )
     studies.update_study(
         scope,
         record["id"],
-        "seed-demo",
+        "live-cli",
         gen,
-        status="completed",
-        usage=result["usage"],
+        status=result["status"],
         result=result,
+        usage=result["usage"],
+        error=result.get("error"),
     )
     return record["id"]
 
@@ -672,7 +476,10 @@ async def seed_workspace(
     *,
     reset: bool = False,
     pause_at_gate: bool = False,
-    seed_study: bool = True,
+    register_suite: bool = True,
+    run_live_evolution: bool = False,
+    profile: Path | None = None,
+    method: str = "opro",
 ) -> dict[str, str]:
     workspace = Path(workspace)
     if reset and workspace.exists():
@@ -689,7 +496,7 @@ async def seed_workspace(
         if asset_path.exists():
             shutil.copy2(asset_path, media_dir / asset_path.name)
 
-    # 2. Register project in projects.sqlite with clean 3-stage layout & groups
+    # 2. Register project in projects.sqlite with compact 2x3 layout & groups
     studio_meta = json.loads((HERE / "studio.json").read_text(encoding="utf-8"))
     projects = ProjectStore(workspace / "projects.sqlite")
     try:
@@ -702,21 +509,16 @@ async def seed_workspace(
             canvas=studio_meta.get("canvas", {}),
         )
 
-    # 3. Execute a genuine multi-take run through Runtime -> SQLiteJournal
+    # 3. Execute an offline replay run through standard Runtime -> SQLiteJournal
     journal = SQLiteJournal(workspace / "runs.sqlite")
     scope = Scope(spec.id)
     existing_runs = journal.list(scope)
     if existing_runs:
         run_id = existing_runs[0]["run_id"]
     else:
-        crew = ScriptedCrewProvider(spec.id)
-        tools = _make_demo_render_tool(spec.id)
-        runtime = Runtime(
-            {"main": crew, "artist": crew, "vision": crew},
-            tools,
-            journal=journal,
-            allow_writes=True,
-        )
+        providers = _build_demo_providers(spec.id)
+        tools = _make_demo_render_tool(spec.id, demo_assets)
+        runtime = Runtime(providers, tools, journal=journal, allow_writes=True)
         sample_input = json.loads((HERE / "sample.json").read_text(encoding="utf-8"))
         first_pass = await runtime.run(compiled, sample_input, scope=scope)
         assert first_pass.status == "waiting_input", f"unexpected status: {first_pass.status} {first_pass.error}"
@@ -735,9 +537,20 @@ async def seed_workspace(
             _assign_realistic_timestamps(journal, final_pass.run_id)
             run_id = final_pass.run_id
 
-    # 4. Seed real Director RSI study (`0.62 -> 0.88`) and register eval-suite
-    study_id = _seed_director_rsi_study(workspace, spec, compiled) if seed_study else ""
-    return {"workspace": str(workspace), "project_id": spec.id, "run_id": run_id, "study_id": study_id}
+    # 4. Register real eval-suite (and optionally run a genuine live-model evolution study)
+    suite_id = _register_eval_suite(workspace, spec, compiled) if register_suite else ""
+    study_id = ""
+    if run_live_evolution:
+        study_id = await _run_live_director_evolution(
+            workspace, spec, compiled, profile or (HERE / "deployment.example.yaml"), method=method
+        )
+    return {
+        "workspace": str(workspace),
+        "project_id": spec.id,
+        "run_id": run_id,
+        "suite_id": suite_id,
+        "study_id": study_id,
+    }
 
 
 def main():
@@ -745,8 +558,22 @@ def main():
     parser.add_argument("--workspace", default=".evosprig/film-demo")
     parser.add_argument("--reset", action="store_true", help="Recreate workspace from scratch")
     parser.add_argument("--pause-at-gate", action="store_true", help="Leave the run paused at human_gate for live approval")
+    parser.add_argument("--no-suite", action="store_true", help="Skip pre-registering eval-suite.json")
+    parser.add_argument("--run-live-evolution", action="store_true", help="Run a real live-model evolution study on director (requires API key)")
+    parser.add_argument("--profile", default=str(HERE / "deployment.example.yaml"), help="Deployment YAML profile for live evolution")
+    parser.add_argument("--method", default="opro", help="Evolution method for --run-live-evolution")
     args = parser.parse_args()
-    summary = asyncio.run(seed_workspace(Path(args.workspace), reset=args.reset, pause_at_gate=args.pause_at_gate))
+    summary = asyncio.run(
+        seed_workspace(
+            Path(args.workspace),
+            reset=args.reset,
+            pause_at_gate=args.pause_at_gate,
+            register_suite=not args.no_suite,
+            run_live_evolution=args.run_live_evolution,
+            profile=Path(args.profile),
+            method=args.method,
+        )
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

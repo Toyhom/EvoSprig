@@ -118,7 +118,7 @@ async def test_film_studio_director_evolves_via_upstream_readonly_slice_and_keep
                 "director",
                 "modeler",
                 "production_loop",
-                "human_gate",
+                "approval_gate",
                 "final_cut",
             }
 
@@ -305,3 +305,248 @@ async def test_generic_episode_style_workflow_unblocks_upstream_text_node_evolut
                 await asyncio.sleep(0.05)
 
             assert study["status"] == "completed", study
+
+
+def test_slice_preserves_spec_version_0_1_compatibility():
+    from evosprig.evaluation.slice import slice_spec_for_metric
+    from evosprig.evaluation.suite import Metric
+
+    hello_spec = load_spec(ROOT / "examples" / "hello" / "agent.yaml")
+    assert hello_spec.spec_version == "0.1"
+    sliced, closure = slice_spec_for_metric(
+        hello_spec, Metric(kind="contains", target="node", node="graph/assistant")
+    )
+    assert sliced.spec_version == "0.1"
+    assert closure == {"measure", "assistant"}
+    assert sliced.graph.output["answer"].optional is False
+
+
+async def test_slice_rejects_search_space_fields_outside_closure(tmp_path):
+    spec = load_spec(FILM_STUDIO / "agent.yaml")
+    compiled = compile_agent(spec, FILM_STUDIO)
+    node_suite = json.loads((FILM_STUDIO / "eval-suite.json").read_text(encoding="utf-8"))
+    profile = _write_profile(tmp_path, "film.render")
+
+    app = create_app(tmp_path, profile=profile)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        assert (
+            await client.post(
+                "/api/projects",
+                json={"spec": spec.model_dump(mode="json"), "resources": compiled.resources},
+            )
+        ).status_code == 201
+        suite_id = (await client.post("/api/projects/film-studio/suites", json=node_suite)).json()["suite_id"]
+
+        blocked = await client.post(
+            "/api/projects/film-studio/studies",
+            json={
+                "suite_id": suite_id,
+                "revision": 1,
+                "mock": True,
+                "config": {
+                    "method": "opro",
+                    "search_space": {
+                        "fields": {
+                            "/graph/nodes/modeler/model": {"kind": "choice", "choices": ["main", "artist"]}
+                        },
+                        "modules": {},
+                    },
+                    "rounds": 1,
+                },
+            },
+        )
+        assert blocked.status_code == 422
+
+
+async def test_live_readonly_slice_loads_only_upstream_models_and_accepts_binding_proposer(tmp_path):
+    """Live study on upstream director only requires `main` binding, not unconfigured `artist`/`vision`."""
+    spec = load_spec(FILM_STUDIO / "agent.yaml")
+    compiled = compile_agent(spec, FILM_STUDIO)
+    node_suite = json.loads((FILM_STUDIO / "eval-suite.json").read_text(encoding="utf-8"))
+
+    # Profile defines ONLY `main` model + judge + downstream write tool (NO `artist`, NO `vision`!)
+    conn = {
+        "base_url": "https://model.example/v1",
+        "model": "test-model",
+        "api_key_env": "TEST_MODEL_KEY",
+    }
+    profile = tmp_path / "deployment.yaml"
+    profile.write_text(
+        yaml.safe_dump(
+            {
+                "models": {"main": conn},
+                "evaluation": {"judges": {"default": conn}},
+                "tools": {
+                    "film.render": {
+                        "kind": "external_http",
+                        "name": "film.render",
+                        "description": "Downstream render",
+                        "endpoint": "http://127.0.0.1:19999/jobs",
+                        "input_schema": {"type": "object"},
+                        "output_schema": {"type": "object"},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    app = create_app(tmp_path, profile=profile)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        assert (
+            await client.post(
+                "/api/projects",
+                json={"spec": spec.model_dump(mode="json"), "resources": compiled.resources},
+            )
+        ).status_code == 201
+        suite_id = (await client.post("/api/projects/film-studio/suites", json=node_suite)).json()["suite_id"]
+
+        # 1. Passing actual binding name `"main"` succeeds without requiring `artist` or `vision`
+        res_binding = await client.post(
+            "/api/projects/film-studio/studies",
+            json={
+                "suite_id": suite_id,
+                "revision": 1,
+                "mock": False,
+                "proposer_binding": "main",
+                "config": {
+                    "method": "opro",
+                    "target": {"node": "/graph/nodes/director", "modules": ["prompt"]},
+                    "rounds": 1,
+                },
+            },
+        )
+        assert res_binding.status_code == 202, res_binding.text
+
+        # 2. Passing node alias `"director"` also resolves cleanly to its binding `"main"`
+        res_alias = await client.post(
+            "/api/projects/film-studio/studies",
+            json={
+                "suite_id": suite_id,
+                "revision": 1,
+                "mock": False,
+                "proposer_binding": "director",
+                "config": {
+                    "method": "opro",
+                    "target": {"node": "/graph/nodes/director", "modules": ["prompt"]},
+                    "rounds": 1,
+                },
+            },
+        )
+        assert res_alias.status_code == 202, res_alias.text
+
+
+async def test_publish_falls_back_to_study_base_version_and_rejects_unchanged_baseline(tmp_path):
+    from evosprig.core.journal import Scope
+    from evosprig.core.version import compile_snapshot
+
+    spec = load_spec(FILM_STUDIO / "agent.yaml")
+    compiled = compile_agent(spec, FILM_STUDIO)
+    app = create_app(tmp_path)
+    store = app.state.study_worker.store
+    scope = Scope("film-studio")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+    ) as client:
+        assert (
+            await client.post(
+                "/api/projects",
+                json={"spec": spec.model_dump(mode="json"), "resources": compiled.resources},
+            )
+        ).status_code == 201
+        init = await client.post(
+            "/api/projects/film-studio/release/initial",
+            json={"revision": 1, "release_revision": 0},
+        )
+        assert init.status_code == 200
+        base_ver = init.json()["version_id"]
+
+        # Create a changed candidate version and store a study whose `result` omits `base_version`
+        evolved_resources = {**compiled.resources, "director": compiled.resources["director"] + "\n# Refined"}
+        evolved = compile_snapshot(spec, evolved_resources)
+        store.put(scope, evolved)
+        suite = EvalSuite.model_validate(
+            json.loads((FILM_STUDIO / "eval-suite.json").read_text(encoding="utf-8"))
+        )
+        suite_id = store.put_suite(scope, suite)
+
+        unchanged_job = store.create_study(scope, base_ver, suite_id, {"method": "opro"}, {})
+        gen = store.claim_study(scope, unchanged_job["id"], "test")
+        store.update_study(
+            scope,
+            unchanged_job["id"],
+            "test",
+            gen,
+            status="completed",
+            result={"selected_version": base_ver, "gate": {"passed": True, "reasons": []}},
+        )
+        # Adopting an unchanged baseline must return 409 (not 404 or 200)
+        rej = await client.post(
+            "/api/projects/film-studio/release",
+            json={"study_id": unchanged_job["id"], "release_revision": 1},
+        )
+        assert rej.status_code == 409
+
+        changed_job = store.create_study(scope, base_ver, suite_id, {"method": "opro"}, {})
+        gen2 = store.claim_study(scope, changed_job["id"], "test")
+        store.update_study(
+            scope,
+            changed_job["id"],
+            "test",
+            gen2,
+            status="completed",
+            result={"selected_version": evolved.version_id, "gate": {"passed": True, "reasons": []}},
+        )
+        # Publishing a study whose `result` omits `base_version` falls back to `study["base_version"]` (non-404)
+        pub = await client.post(
+            "/api/projects/film-studio/release",
+            json={"study_id": changed_job["id"], "release_revision": 1},
+        )
+        assert pub.status_code == 200, pub.text
+        assert pub.json()["version_id"] == evolved.version_id
+
+
+async def test_budget_exhausted_search_surfaces_status_and_error(tmp_path):
+    from evosprig.core.journal import Scope
+    from evosprig.evolution.study import StudyConfig, execute_study
+    from evosprig.plugins.sqlite_studies import StudyStore
+
+    spec = load_spec(FILM_STUDIO / "agent.yaml")
+    compiled = compile_agent(spec, FILM_STUDIO)
+    suite = EvalSuite.model_validate(
+        json.loads((FILM_STUDIO / "eval-suite.json").read_text(encoding="utf-8"))
+    )
+    store = StudyStore(tmp_path / "studies.sqlite")
+    scope = Scope("film-studio")
+    store.put(scope, compiled)
+    store.put_suite(scope, suite)
+
+    # Tight call cap causes search to hit BudgetExceeded before finding a better candidate
+    cfg = StudyConfig(
+        method="opro",
+        target={"node": "/graph/nodes/director", "modules": ["prompt"]},
+        rounds=2,
+        budget=ExperimentBudget(max_evaluations=20, max_model_calls=2, max_total_tokens=20000),
+        gate={"min_samples": 1},
+    )
+    result = await execute_study(
+        base=compiled,
+        suite=suite,
+        config=cfg,
+        models={"main": MockProvider(conform_schema=True)},
+        proposer=MockProvider(conform_schema=True),
+        workspace=tmp_path,
+        store=store,
+        scope=scope,
+        job_id="tight-budget",
+        mock=True,
+    )
+    assert result["status"] == "budget_exhausted"
+    assert result["search_status"] == "budget_exhausted"
+    assert result["candidate_changed"] is False
+    assert result["error"]

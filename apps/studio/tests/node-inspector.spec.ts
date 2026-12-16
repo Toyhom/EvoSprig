@@ -315,9 +315,15 @@ test('inspect supports side-by-side media compare, loop take badge, signal pills
   await expect(approvalCard).toContainText('Approval required');
   await expect(inspectPanel.locator('.dbg-timeline .dbg-signal-pill.is-pass').first()).toContainText('0.92');
 
-  // Toggle side-by-side Compare mode inside the media stage.
+  // Toggle side-by-side Compare mode and open full-size Zoom lightbox inside the media stage.
   await approvalCard.getByRole('button', { name: 'Compare', exact: true }).click();
   await expect(approvalCard.locator('.media-compare-card')).toHaveCount(2);
+  await approvalCard.getByRole('button', { name: 'Zoom', exact: true }).click();
+  const lightbox = page.getByRole('dialog', { name: 'Enlarged media preview' });
+  await expect(lightbox).toBeVisible();
+  await expect(lightbox.locator('.media-lightbox-compare img')).toHaveCount(2);
+  await lightbox.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(lightbox).toBeHidden();
   await approvalCard.getByRole('button', { name: 'Single view', exact: true }).click();
   await expect(approvalCard.locator('.media-stage')).toBeVisible();
 
@@ -415,6 +421,12 @@ test('improve supports one-click preset suite import and upstream text-node evol
   await presetBtn.click();
   await expect(page.locator('.opt-target')).toContainText('director');
   await expect(page.locator('.opt-target')).toContainText('director-storyboard-checks');
+  // Single-node resource filter shows only `director`, hiding unrelated `screenwriter`.
+  await expect(page.locator('.resource-choices')).toContainText('director');
+  await expect(page.locator('.resource-choices')).not.toContainText('screenwriter');
+  // Preset import raises model call cap to at least 60.
+  await page.getByText('Budget and adoption criteria', { exact: true }).click();
+  expect(Number(await page.getByLabel('Model call cap').inputValue())).toBeGreaterThanOrEqual(60);
 
   // Start improvement directly on upstream `director` despite downstream write tool
   const beforeCount = await page.locator('.opt-study-strip button').count();
@@ -425,4 +437,77 @@ test('improve supports one-click preset suite import and upstream text-node evol
   }).toPass({ timeout: 15000 });
   await expect(page.locator('.opt-study-strip')).toContainText('completed', { timeout: 30000 });
   await expect(page.locator('.evo-chart')).toBeVisible();
+  // When baseline is retained without improvement, Adopt is disabled and never shows green Validation passed.
+  await expect(page.locator('.opt-split-bar')).not.toContainText('Validation passed');
+  await expect(page.getByRole('button', { name: 'Adopt version', exact: true })).toBeDisabled();
+});
+
+test('schema-driven oneOf human approval renders dual action buttons and localized labels', async ({ page, request }) => {
+  const id = 'schema-action-gate-' + Date.now().toString(36);
+  const spec = {
+    spec_version: '0.3',
+    id,
+    input_schema: { type: 'object', properties: { topic: { type: 'string' } }, required: ['topic'] },
+    output_schema: { type: 'object' },
+    models: {},
+    tools: {},
+    resources: {},
+    graph: {
+      entry: 'review_gate',
+      nodes: {
+        review_gate: {
+          type: 'human',
+          inputs: { summary: { value: 'Take 2 aligned with previs.' }, score: { value: 0.64 }, accepted: { value: false } },
+          output_schema: {
+            type: 'object',
+            title: 'Final Cut Review',
+            additionalProperties: false,
+            properties: {
+              decision: {
+                title: 'Decision',
+                oneOf: [
+                  { const: 'approve', title: 'Approve cut' },
+                  { const: 'revise', title: 'Request revision' },
+                ],
+                default: 'approve',
+              },
+              notes: { type: 'string', title: 'Revision notes', default: '' },
+            },
+            required: ['decision', 'notes'],
+          },
+        },
+        deliver: {
+          type: 'transform',
+          inputs: { approval: { ref: 'nodes.review_gate.output' } },
+          output_schema: { type: 'object' },
+        },
+      },
+      edges: [{ source: 'review_gate', target: 'deliver' }],
+      output: { approval: { ref: 'nodes.deliver.output.approval' } },
+    },
+  };
+  expect((await request.post('/api/projects', { data: { spec } })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.locator(`.project[title="${id}"]`).click();
+  await expect(page.locator('.editor')).toHaveAttribute('aria-busy', 'false');
+
+  await page.getByLabel('Run input', { exact: true }).fill(JSON.stringify({ topic: 'Campus' }));
+  await page.getByRole('button', { name: '▷ Run', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('waiting_input');
+
+  await page.getByRole('tab', { name: 'Inspect', exact: true }).click();
+  const approvalCard = page.locator('.dbg-inspector .dbg-approval-card');
+  await expect(approvalCard).toBeVisible();
+  await expect(approvalCard).toContainText('Final Cut Review');
+  // Low score (0.64) must use warn/revise tone rather than green pass tone.
+  await expect(approvalCard.locator('.dbg-signal-pill.is-revise')).toContainText('0.64');
+  await expect(approvalCard.getByRole('button', { name: 'Approve cut', exact: true })).toBeVisible();
+  await expect(approvalCard.getByRole('button', { name: 'Request revision', exact: true })).toBeVisible();
+  await expect(approvalCard.getByRole('button', { name: 'Submit and continue', exact: true })).toHaveCount(0);
+
+  await approvalCard.getByLabel('Revision notes', { exact: true }).fill('Approved via action button');
+  await approvalCard.getByRole('button', { name: 'Approve cut', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('succeeded', { timeout: 15000 });
+  await expect(page.locator('.dbg-inspector')).toContainText('Approved via action button');
 });

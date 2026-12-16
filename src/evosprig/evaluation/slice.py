@@ -120,11 +120,16 @@ def slice_spec_for_metric(spec: AgentSpec, metric: Metric) -> tuple[AgentSpec, s
         for edge in data["graph"]["edges"]
         if edge["source"] in closure and edge["target"] in closure
     ]
+    output_ref = (
+        (lambda name: {"ref": f"nodes.{name}.output"})
+        if spec.spec_version == "0.1"
+        else (lambda name: {"ref": f"nodes.{name}.output", "optional": True})
+    )
     data["graph"] = {
         "entry": spec.graph.entry,
         "nodes": kept_nodes,
         "edges": kept_edges,
-        "output": {name: {"ref": f"nodes.{name}.output", "optional": True} for name in sorted(targets)},
+        "output": {name: output_ref(name) for name in sorted(targets)},
     }
     data["output_schema"] = {"type": "object"}
 
@@ -151,16 +156,40 @@ def slice_version_for_metric(version: AgentVersion, metric: Metric) -> AgentVers
     return compile_snapshot(sliced_spec, kept_resources)
 
 
+def _pointer_top_node(pointer: str) -> str | None:
+    parts = [p for p in pointer.split("/") if p]
+    if len(parts) >= 3 and parts[0] == "graph" and parts[1] == "nodes":
+        return parts[2]
+    return None
+
+
 def target_within_closure(config, spec: AgentSpec, closure: set[str]) -> bool:
-    """Verify evolved targets/resources execute inside the evaluated upstream closure."""
+    """Verify evolved targets, search_space fields, and resources stay inside closure."""
     if config.target is not None:
-        # JSON pointer format: /graph/nodes/<top_level>[/...]
-        parts = [p for p in config.target.node.split("/") if p]
-        if len(parts) < 3 or parts[0] != "graph" or parts[1] != "nodes":
+        node_name = _pointer_top_node(config.target.node)
+        if node_name is None or node_name not in closure:
             return False
-        return parts[2] in closure
-    if config.allowed_resources:
-        raw_nodes = {name: spec.graph.nodes[name].model_dump(mode="json") for name in closure}
-        _, _, used_res = _collect_used_assets(raw_nodes)
-        return set(config.allowed_resources) <= used_res
+    raw_nodes = {name: spec.graph.nodes[name].model_dump(mode="json") for name in closure}
+    _, _, used_res = _collect_used_assets(raw_nodes)
+    if config.allowed_resources and not (set(config.allowed_resources) <= used_res):
+        return False
+    if config.search_space is not None:
+        for field_ptr in config.search_space.fields or {}:
+            node_name = _pointer_top_node(field_ptr)
+            if node_name is None or node_name not in closure:
+                return False
+        if getattr(config.search_space, "tool_grants", None):
+            for grant_ptr in config.search_space.tool_grants:
+                node_name = _pointer_top_node(grant_ptr)
+                if node_name is not None and node_name not in closure:
+                    return False
+        for targets in (config.search_space.modules or {}).values():
+            for item in targets:
+                if isinstance(item, str) and item.startswith("resource:"):
+                    if item[9:] not in used_res:
+                        return False
+                elif isinstance(item, str) and item.startswith("/graph/"):
+                    node_name = _pointer_top_node(item)
+                    if node_name is None or node_name not in closure:
+                        return False
     return True

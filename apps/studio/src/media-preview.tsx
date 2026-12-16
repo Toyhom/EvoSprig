@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Lang } from './types';
 
 export type MediaAsset = { uri: string; kind: 'image' | 'video' | 'audio'; label: string; poster?: string };
@@ -89,6 +89,16 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
   const [comparing, setComparing] = useState(false);
   const [leftIdx, setLeftIdx] = useState(0);
   const [rightIdx, setRightIdx] = useState(1);
+  const [zoomMode, setZoomMode] = useState<null | 'single' | 'compare'>(null);
+
+  useEffect(() => {
+    if (!zoomMode) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setZoomMode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [zoomMode]);
 
   if (!ordered.length) return null;
   const safeIndex = selectedIndex < ordered.length ? selectedIndex : 0;
@@ -107,7 +117,7 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
         <div className="media-compare-panel" aria-label={lang === 'zh' ? '媒体并排对比' : 'Side-by-side media comparison'}>
           <div className="media-compare-grid">
             <figure className="media-compare-card">
-              <div className="media-compare-frame">
+              <div className="media-compare-frame" onClick={() => setZoomMode('compare')}>
                 <img src={leftAsset.uri} alt={leftAsset.label} referrerPolicy="no-referrer" />
               </div>
               <figcaption>
@@ -128,7 +138,7 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
               </figcaption>
             </figure>
             <figure className="media-compare-card">
-              <div className="media-compare-frame">
+              <div className="media-compare-frame" onClick={() => setZoomMode('compare')}>
                 <img src={rightAsset.uri} alt={rightAsset.label} referrerPolicy="no-referrer" />
               </div>
               <figcaption>
@@ -154,6 +164,13 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
               {lang === 'zh' ? `并排对比 · ${images.length} 张画面` : `Side-by-side · ${images.length} frames`}
             </span>
             <div className="media-stage-actions">
+              <button
+                type="button"
+                className="media-mode-btn"
+                onClick={() => setZoomMode('compare')}
+              >
+                {lang === 'zh' ? '放大查看' : 'Zoom'}
+              </button>
               <button
                 type="button"
                 className="media-mode-btn active"
@@ -183,12 +200,27 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
                 <audio key={current.uri} src={current.uri} controls preload="metadata" />
               </div>
             ) : (
-              <img key={current.uri} src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
+              <img
+                key={current.uri}
+                src={current.uri}
+                alt={current.label}
+                referrerPolicy="no-referrer"
+                onClick={() => setZoomMode('single')}
+              />
             )}
           </div>
           <div className="media-stage-meta">
             <span className="media-stage-label" title={current.label}>{current.label}</span>
             <div className="media-stage-actions">
+              {current.kind === 'image' && (
+                <button
+                  type="button"
+                  className="media-mode-btn"
+                  onClick={() => setZoomMode('single')}
+                >
+                  {lang === 'zh' ? '放大查看' : 'Zoom'}
+                </button>
+              )}
               {canCompare && (
                 <button
                   type="button"
@@ -227,6 +259,45 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
               <span>{shortLabel(asset.label)}</span>
             </button>
           ))}
+        </div>
+      )}
+      {zoomMode && (
+        <div
+          className="media-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={lang === 'zh' ? '媒体放大预览' : 'Enlarged media preview'}
+          onClick={() => setZoomMode(null)}
+        >
+          <div className="media-lightbox" onClick={e => e.stopPropagation()}>
+            <div className="media-lightbox-head">
+              <strong>
+                {zoomMode === 'compare'
+                  ? (lang === 'zh' ? '并排放大对比' : 'Side-by-side comparison')
+                  : current.label}
+              </strong>
+              <button type="button" className="media-mode-btn" onClick={() => setZoomMode(null)}>
+                {lang === 'zh' ? '关闭' : 'Close'}
+              </button>
+            </div>
+            {zoomMode === 'compare' && leftAsset && rightAsset ? (
+              <div className="media-lightbox-compare">
+                <figure>
+                  <img src={leftAsset.uri} alt={leftAsset.label} referrerPolicy="no-referrer" />
+                  <figcaption>{leftAsset.label}</figcaption>
+                </figure>
+                <figure>
+                  <img src={rightAsset.uri} alt={rightAsset.label} referrerPolicy="no-referrer" />
+                  <figcaption>{rightAsset.label}</figcaption>
+                </figure>
+              </div>
+            ) : (
+              <figure className="media-lightbox-single">
+                <img src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
+                <figcaption>{current.label}</figcaption>
+              </figure>
+            )}
+          </div>
         </div>
       )}
     </div>
