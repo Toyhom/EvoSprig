@@ -1,0 +1,72 @@
+{
+  "id": "director-storyboard-checks",
+  "description": "Node-scoped evaluation suite for the upstream Director role (safe-zone HUD & continuous camera framing without triggering downstream render tools).",
+  "metric": {
+    "kind": "contains",
+    "target": "node",
+    "node": "graph/director",
+    "output_path": "hud_policy"
+  },
+  "search": [
+    {
+      "id": "search-campus-walkthrough",
+      "input": {
+        "brief": "制作 60 秒大学城科研园区三维航拍与建筑展示短片，包含主楼与跨河图书馆。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": "safe-zone"
+    },
+    {
+      "id": "search-bridge-span",
+      "input": {
+        "brief": "展示一座跨河桁架连廊与滨水步道的昼夜光影切换。",
+        "duration_seconds": 45,
+        "style": "architectural-walkthrough"
+      },
+      "expected": "safe-zone"
+    }
+  ],
+  "selection": [
+    {
+      "id": "select-lab-tower",
+      "input": {
+        "brief": "以建筑结构拆解视角呈现 21 层实验主楼的立面比例与屋顶轮廓。",
+        "duration_seconds": 60,
+        "style": "architectural-breakdown"
+      },
+      "expected": "safe-zone"
+    }
+  ],
+  "release": [
+    {
+      "id": "release-waterfront-park",
+      "input": {
+        "brief": "为一个滨水科研园区制作 60 秒三维漫游与建筑结构展示短片，突出主楼地标、跨河连廊与昼夜光影变化。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": "safe-zone"
+    },
+    {
+      "id": "release-multi-campus",
+      "input": {
+        "brief": "三校同框俯瞰与沿河走廊连续运镜短片，突出建筑地标标注与比例校验。",
+        "duration_seconds": 75,
+        "style": "architectural-walkthrough"
+      },
+      "expected": "safe-zone"
+    }
+  ],
+  "test": [
+    {
+      "id": "test-night-skyline",
+      "input": {
+        "brief": "从黄昏过渡到夜景灯光的三维城市科研轴线漫游短片。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": "safe-zone"
+    }
+  ]
+}

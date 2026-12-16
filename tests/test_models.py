@@ -278,3 +278,174 @@ def test_self_hosted_http_requires_explicit_opt_in():
         Connection(**values, allow_http=True, local_service='remote')
     with pytest.raises(ValueError):
         Connection(**{**values, 'base_url': 'ftp://inference.example/v1'}, allow_http=True)
+
+
+def test_high_reasoning_options_and_long_timeout_validation(connection):
+    config = connection.model_copy(
+        update={
+            "timeout_seconds": 7200,
+            "token_limit_field": "max_completion_tokens",
+            "send_sampling_parameters": False,
+            "options": {"reasoning_effort": "high"},
+        }
+    )
+    payload = OpenAICompatibleProvider(config)._payload(
+        ModelRequest([{"role": "user", "content": "plan"}], max_output_tokens=2048)
+    )
+    assert payload["reasoning_effort"] == "high"
+    assert payload["max_completion_tokens"] == 2048
+    assert "temperature" not in payload
+    assert "max_tokens" not in payload
+
+    mapped = connection.model_copy(update={"options": {"reasoning": {"effort": "high"}}})
+    assert OpenAICompatibleProvider(mapped)._payload(ModelRequest([]))["reasoning_effort"] == "high"
+
+    with pytest.raises(ValueError):
+        Connection(
+            base_url="https://model.example/v1",
+            model="test",
+            api_key_env="TEST_MODEL_KEY",
+            options={"reasoning_effort": ""},
+        )
+    with pytest.raises(ValueError):
+        Connection(
+            base_url="https://model.example/v1",
+            model="test",
+            api_key_env="TEST_MODEL_KEY",
+            options={"reasoning": {"effort": "high", "unknown": "x"}},
+        )
+    with pytest.raises(ValueError):
+        Connection(
+            base_url="https://model.example/v1",
+            model="test",
+            api_key_env="TEST_MODEL_KEY",
+            timeout_seconds=90000,
+        )
+
+
+async def test_responses_api_mode_complete_tools_and_stream(connection):
+    captured = []
+
+    def handle(request):
+        assert request.url == "https://model.example/v1/responses"
+        body = json.loads(request.content)
+        captured.append(body)
+        if body["stream"]:
+            sse = (
+                'data: {"type":"response.reasoning_summary_text.delta","delta":"private-thought"}\n\n'
+                'data: {"type":"response.output_text.delta","delta":"Hello "}\n\n'
+                'data: {"type":"response.output_text.delta","delta":"world"}\n\n'
+                'data: {"type":"response.completed","response":{"usage":{"input_tokens":14,"output_tokens":6,"total_tokens":20}}}\n\n'
+            )
+            return httpx.Response(200, text=sse)
+        if body.get("tools"):
+            return httpx.Response(
+                200,
+                json={
+                    "model": "reasoning-coder-1",
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "render_scene",
+                            "arguments": '{"shots":3}',
+                        }
+                    ],
+                    "usage": {"input_tokens": 30, "output_tokens": 12},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "reasoning-coder-1",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": '{"ok":true}'}],
+                    }
+                ],
+                "usage": {"input_tokens": 20, "output_tokens": 8},
+            },
+        )
+
+    config = connection.model_copy(
+        update={
+            "api_mode": "responses",
+            "send_sampling_parameters": False,
+            "timeout_seconds": 7200,
+            "options": {"reasoning": {"effort": "high"}},
+        }
+    )
+    provider = OpenAICompatibleProvider(config, transport=httpx.MockTransport(handle))
+
+    # 1. JSON mode completion
+    res = await provider.complete(
+        ModelRequest(
+            [
+                {"role": "system", "content": "Be precise."},
+                {"role": "user", "content": "Emit JSON."},
+            ],
+            json_output=True,
+            max_output_tokens=1024,
+        )
+    )
+    assert res.text == '{"ok":true}'
+    assert res.usage.input_tokens == 20 and res.usage.output_tokens == 8
+    assert captured[0]["instructions"] == "Be precise."
+    assert captured[0]["reasoning"] == {"effort": "high"}
+    assert captured[0]["text"] == {"format": {"type": "json_object"}}
+    assert "temperature" not in captured[0]
+
+    # 2. Function tool calling
+    tool_res = await provider.complete(
+        ModelRequest(
+            [{"role": "user", "content": "Render"}],
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "render_scene",
+                        "description": "Render video",
+                        "parameters": {"type": "object"},
+                    },
+                }
+            ],
+        )
+    )
+    assert tool_res.tool_calls[0].id == "call_1"
+    assert tool_res.tool_calls[0].name == "render_scene"
+    assert tool_res.tool_calls[0].arguments == {"shots": 3}
+    assert captured[1]["tools"][0]["name"] == "render_scene"
+
+    # 3. Streaming filters private reasoning summary deltas
+    chunks = [chunk async for chunk in provider.stream(ModelRequest([{"role": "user", "content": "Say hi"}]))]
+    assert chunks == [
+        {"type": "text", "text": "Hello "},
+        {"type": "text", "text": "world"},
+        {"type": "usage", "usage": {"prompt_tokens": 14, "completion_tokens": 6, "total_tokens": 20}},
+    ]
+    assert "private-thought" not in json.dumps(chunks)
+
+
+async def test_responses_api_mode_handles_output_limit(connection):
+    config = connection.model_copy(update={"api_mode": "responses"})
+
+    def handle(request):
+        return httpx.Response(
+            200,
+            json={
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [],
+                "usage": {"input_tokens": 10, "output_tokens": 64},
+            },
+        )
+
+    provider = OpenAICompatibleProvider(config, transport=httpx.MockTransport(handle))
+    with pytest.raises(ProviderError) as caught:
+        await provider.complete(ModelRequest([{"role": "user", "content": "long"}]))
+    assert caught.value.code == "output_limit"
+    assert caught.value.usage.output_tokens == 64

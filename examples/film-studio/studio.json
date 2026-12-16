@@ -1,0 +1,37 @@
+{
+  "layout": {
+    "screenwriter": { "x": 60, "y": 140 },
+    "director": { "x": 380, "y": 140 },
+    "modeler": { "x": 720, "y": 140 },
+    "production_loop": { "x": 1060, "y": 130 },
+    "human_gate": { "x": 1400, "y": 140 },
+    "final_cut": { "x": 1720, "y": 140 }
+  },
+  "canvas": {
+    "groups": {
+      "graph": [
+        {
+          "id": "group:story",
+          "label": "Story & Direction",
+          "members": ["screenwriter", "director"],
+          "direction": "RIGHT",
+          "collapsed": false
+        },
+        {
+          "id": "group:staging",
+          "label": "3D Previs & Production",
+          "members": ["modeler", "production_loop"],
+          "direction": "RIGHT",
+          "collapsed": false
+        },
+        {
+          "id": "group:delivery",
+          "label": "Approval & Final Cut",
+          "members": ["human_gate", "final_cut"],
+          "direction": "RIGHT",
+          "collapsed": false
+        }
+      ]
+    }
+  }
+}

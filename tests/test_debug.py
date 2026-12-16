@@ -292,3 +292,23 @@ async def test_inspect_run_node_lists_children_for_compound_map_node(tmp_path):
         assert "graph/shots/item-0/check" in child_ids
         assert "graph/shots/item-1/check" in child_ids
         assert all(c["status"] == "succeeded" for c in detail["children"])
+
+
+async def test_project_media_endpoint_serves_allowed_assets_and_blocks_traversal(tmp_path, pipeline):
+    app = create_app(tmp_path)
+    media_dir = tmp_path / "media" / "debug-demo"
+    media_dir.mkdir(parents=True)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    (media_dir / "frame-1.png").write_bytes(png_bytes)
+    (media_dir / "secret.txt").write_text("not media")
+    (tmp_path / "outside.png").write_bytes(png_bytes)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        assert (await client.post("/api/projects", json={"spec": pipeline.model_dump()})).status_code == 201
+        ok = await client.get("/api/projects/debug-demo/media/frame-1.png")
+        assert ok.status_code == 200
+        assert ok.headers["content-type"] == "image/png"
+        assert ok.headers["x-content-type-options"] == "nosniff"
+        assert ok.content == png_bytes
+        assert (await client.get("/api/projects/debug-demo/media/secret.txt")).status_code == 404
+        assert (await client.get("/api/projects/debug-demo/media/missing.png")).status_code == 404
+        assert (await client.get("/api/projects/debug-demo/media/..%2Foutside.png")).status_code == 404

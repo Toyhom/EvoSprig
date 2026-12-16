@@ -15,7 +15,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaValidationError
@@ -46,6 +46,21 @@ _JSON_BASE64_FIELD = re.compile(
     r'("([^"]*(?:base64|bytes))"\s*:\s*)"([A-Za-z0-9+/=_\-]{128,})"',
     re.IGNORECASE,
 )
+
+
+_MEDIA_NAME = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+}
 
 
 def _sanitize_trace_value(value: Any, *, max_chars: int = 2400, max_depth: int = 6) -> Any:
@@ -641,6 +656,25 @@ def create_app(
             run_record(record["run_id"])
             for record in journal.list(current_principal.get().scope(project_id))
         ]
+
+    @app.get("/api/projects/{project_id}/media/{filename}")
+    async def project_media(project_id: str, filename: str):
+        store.get(project_id, identity=current_principal.get().key)
+        if not _MEDIA_NAME.fullmatch(filename) or filename in {".", ".."}:
+            raise HTTPException(404, "media asset not found")
+        suffix = Path(filename).suffix.lower()
+        media_type = _MEDIA_TYPES.get(suffix)
+        if not media_type:
+            raise HTTPException(404, "unsupported media asset")
+        media_root = (workspace / "media" / project_id).resolve()
+        candidate = (media_root / filename).resolve()
+        if candidate.parent != media_root or not candidate.is_file():
+            raise HTTPException(404, "media asset not found")
+        return FileResponse(
+            candidate,
+            media_type=media_type,
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
 
     def debug_context(project_id, body):
         from evosprig.core.debug import plan_debug, saved_debug_context

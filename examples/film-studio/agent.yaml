@@ -1,0 +1,844 @@
+execution:
+  allow_side_effects: true
+  max_model_calls: 28
+  max_output_tokens: 8192
+  max_parallel_nodes: 1
+  max_parallel_tools: 1
+  max_steps: 56
+  max_total_tokens: 180000
+  timeout_seconds: 3600.0
+graph:
+  edges:
+  - source: director
+    target: modeler
+    when: null
+  - source: human_gate
+    target: final_cut
+    when: null
+  - source: modeler
+    target: production_loop
+    when: null
+  - source: production_loop
+    target: human_gate
+    when: null
+  - source: screenwriter
+    target: director
+    when: null
+  entry: screenwriter
+  nodes:
+    director:
+      body: null
+      branches: {}
+      condition: null
+      inputs:
+        brief:
+          default: null
+          optional: false
+          ref: input.brief
+        script:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output
+      instructions:
+        resource: director
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: director
+      output_schema:
+        properties:
+          hud_policy:
+            type: string
+          shots:
+            items:
+              properties:
+                act:
+                  type: string
+                camera:
+                  type: string
+                caption:
+                  type: string
+                checks:
+                  items:
+                    type: string
+                  type: array
+                duration_seconds:
+                  type: number
+                id:
+                  type: string
+                lighting:
+                  type: string
+                subject:
+                  type: string
+              required:
+              - id
+              - camera
+              - subject
+              - caption
+              type: object
+            type: array
+          title:
+            type: string
+        required:
+        - title
+        - shots
+        type: object
+      response_format: json
+      skills:
+      - visual_direction
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: model
+      until: null
+    final_cut:
+      body: null
+      branches: {}
+      condition: null
+      inputs:
+        approval:
+          default: null
+          optional: false
+          ref: nodes.human_gate.output
+        film:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.render_output.film
+        frames:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.render_output.frames
+        review_score:
+          default: 0.0
+          optional: true
+          ref: nodes.production_loop.output.score
+        review_summary:
+          default: ''
+          optional: true
+          ref: nodes.production_loop.output.verdict_summary
+        scene_layout:
+          default: null
+          optional: false
+          ref: nodes.modeler.output
+        script:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output
+        storyboard:
+          default: null
+          optional: false
+          ref: nodes.director.output
+        title:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output.title
+      instructions: ''
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: null
+      output_schema:
+        properties:
+          approval:
+            type: object
+          film:
+            type: object
+          frames:
+            type: array
+          review_score:
+            type: number
+          review_summary:
+            type: string
+          scene_layout:
+            type: object
+          script:
+            type: object
+          storyboard:
+            type: object
+          title:
+            type: string
+        required:
+        - title
+        - film
+        - review_summary
+        - approval
+        type: object
+      response_format: text
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: transform
+      until: null
+    human_gate:
+      body: null
+      branches: {}
+      condition: null
+      inputs:
+        film:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.render_output.film
+        frames:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.render_output.frames
+        review:
+          default: ''
+          optional: true
+          ref: nodes.production_loop.output.verdict_summary
+        score:
+          default: null
+          optional: false
+          ref: nodes.production_loop.output.score
+        title:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output.title
+      instructions: ''
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: null
+      output_schema:
+        additionalProperties: false
+        properties:
+          decision:
+            enum:
+            - approve
+            - revise
+          notes:
+            type: string
+        required:
+        - decision
+        - notes
+        type: object
+      response_format: text
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: human
+      until: null
+    modeler:
+      body: null
+      branches: {}
+      condition: null
+      inputs:
+        script:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output
+        storyboard:
+          default: null
+          optional: false
+          ref: nodes.director.output
+      instructions:
+        resource: modeler
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: modeler
+      output_schema:
+        properties:
+          blockout_mode:
+            type: string
+          camera_waypoints:
+            items:
+              properties:
+                clearance:
+                  type: string
+                position:
+                  type: string
+                shot_id:
+                  type: string
+                target:
+                  type: string
+              required:
+              - shot_id
+              - position
+              - target
+              type: object
+            type: array
+          landmarks:
+            items:
+              properties:
+                anchor_notes:
+                  type: string
+                dimensions:
+                  type: string
+                elevation:
+                  type: string
+                name:
+                  type: string
+              required:
+              - name
+              - dimensions
+              type: object
+            type: array
+          previs:
+            properties:
+              label:
+                type: string
+              media_type:
+                type: string
+              uri:
+                type: string
+            required:
+            - uri
+            - media_type
+            type: object
+          stage_summary:
+            type: string
+        required:
+        - stage_summary
+        - landmarks
+        type: object
+      response_format: json
+      skills:
+      - spatial_staging
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: model
+      until: null
+    production_loop:
+      body:
+        edges:
+        - source: renderer
+          target: reviewer
+          when: null
+        - source: reviewer
+          target: verdict
+          when: null
+        - source: scene_builder
+          target: renderer
+          when: null
+        entry: scene_builder
+        nodes:
+          renderer:
+            body: null
+            branches: {}
+            condition: null
+            inputs:
+              scene_layout:
+                default: null
+                optional: false
+                ref: input.scene_layout
+              shot_package:
+                default: null
+                optional: false
+                ref: nodes.scene_builder.output
+              storyboard:
+                default: null
+                optional: false
+                ref: input.storyboard
+            instructions: ''
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: null
+            output_schema:
+              properties:
+                duration_seconds:
+                  type: number
+                film:
+                  properties:
+                    label:
+                      type: string
+                    media_type:
+                      type: string
+                    poster:
+                      type: string
+                    uri:
+                      type: string
+                  required:
+                  - uri
+                  - media_type
+                  type: object
+                frames:
+                  items:
+                    properties:
+                      label:
+                        type: string
+                      media_type:
+                        type: string
+                      uri:
+                        type: string
+                    required:
+                    - uri
+                    - media_type
+                    type: object
+                  type: array
+                job_id:
+                  type: string
+                metrics:
+                  type: object
+              required:
+              - job_id
+              - film
+              type: object
+            response_format: text
+            tool: render
+            tool_errors: raise
+            tools: []
+            type: tool
+            until: null
+          reviewer:
+            body: null
+            branches: {}
+            condition: null
+            inputs:
+              render_output:
+                default: null
+                optional: false
+                ref: nodes.renderer.output
+              scene_layout:
+                default: null
+                optional: false
+                ref: input.scene_layout
+              script:
+                default: null
+                optional: false
+                ref: input.script
+              shot_package:
+                default: null
+                optional: false
+                ref: nodes.scene_builder.output
+              storyboard:
+                default: null
+                optional: false
+                ref: input.storyboard
+            instructions:
+              resource: reviewer
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: reviewer
+            output_schema:
+              properties:
+                accepted:
+                  type: boolean
+                issues:
+                  items:
+                    type: string
+                  type: array
+                revision_notes:
+                  type: string
+                score:
+                  type: number
+                verdict_summary:
+                  type: string
+              required:
+              - accepted
+              - score
+              - verdict_summary
+              type: object
+            response_format: json
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: model
+            until: null
+          scene_builder:
+            body: null
+            branches: {}
+            condition: null
+            inputs:
+              previous_issues:
+                default: []
+                optional: true
+                ref: input.issues
+              revision_notes:
+                default: ''
+                optional: true
+                ref: input.revision_notes
+              scene_layout:
+                default: null
+                optional: false
+                ref: input.scene_layout
+              script:
+                default: null
+                optional: false
+                ref: input.script
+              storyboard:
+                default: null
+                optional: false
+                ref: input.storyboard
+            instructions:
+              resource: scene_builder
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: artist
+            output_schema:
+              properties:
+                applied_fixes:
+                  items:
+                    type: string
+                  type: array
+                look_dev:
+                  type: object
+                render_profile:
+                  type: string
+                summary:
+                  type: string
+                take:
+                  type: integer
+              required:
+              - render_profile
+              - summary
+              - look_dev
+              type: object
+            response_format: json
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: model
+            until: null
+          verdict:
+            body: null
+            branches: {}
+            condition: null
+            inputs:
+              accepted:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.accepted
+              issues:
+                default: []
+                optional: true
+                ref: nodes.reviewer.output.issues
+              render_output:
+                default: null
+                optional: false
+                ref: nodes.renderer.output
+              revision_notes:
+                default: ''
+                optional: true
+                ref: nodes.reviewer.output.revision_notes
+              scene_layout:
+                default: null
+                optional: false
+                ref: input.scene_layout
+              score:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.score
+              script:
+                default: null
+                optional: false
+                ref: input.script
+              shot_package:
+                default: null
+                optional: false
+                ref: nodes.scene_builder.output
+              storyboard:
+                default: null
+                optional: false
+                ref: input.storyboard
+              verdict_summary:
+                default: null
+                optional: false
+                ref: nodes.reviewer.output.verdict_summary
+            instructions: ''
+            items: null
+            join: all
+            max_items: 32
+            max_iterations: 1
+            model: null
+            output_schema:
+              type: object
+            response_format: text
+            tool: null
+            tool_errors: raise
+            tools: []
+            type: transform
+            until: null
+        output:
+          accepted:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.accepted
+          issues:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.issues
+          render_output:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.render_output
+          revision_notes:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.revision_notes
+          scene_layout:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.scene_layout
+          score:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.score
+          script:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.script
+          shot_package:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.shot_package
+          storyboard:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.storyboard
+          verdict_summary:
+            default: null
+            optional: false
+            ref: nodes.verdict.output.verdict_summary
+      branches: {}
+      condition: null
+      inputs:
+        accepted:
+          value: false
+        issues:
+          value: []
+        revision_notes:
+          value: ''
+        scene_layout:
+          default: null
+          optional: false
+          ref: nodes.modeler.output
+        script:
+          default: null
+          optional: false
+          ref: nodes.screenwriter.output
+        storyboard:
+          default: null
+          optional: false
+          ref: nodes.director.output
+      instructions: ''
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 3
+      model: null
+      output_schema:
+        type: object
+      response_format: text
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: loop
+      until:
+        left:
+          default: null
+          optional: false
+          ref: input.accepted
+        op: truthy
+        right: null
+    screenwriter:
+      body: null
+      branches: {}
+      condition: null
+      inputs:
+        brief:
+          default: null
+          optional: false
+          ref: input.brief
+        duration_seconds:
+          default: 60
+          optional: true
+          ref: input.duration_seconds
+        style:
+          default: architectural-walkthrough
+          optional: true
+          ref: input.style
+      instructions:
+        resource: screenwriter
+      items: null
+      join: all
+      max_items: 32
+      max_iterations: 1
+      model: writer
+      output_schema:
+        properties:
+          acts:
+            items:
+              properties:
+                act:
+                  type: string
+                duration_seconds:
+                  type: number
+                headline:
+                  type: string
+                narration:
+                  type: string
+              required:
+              - act
+              - headline
+              - narration
+              type: object
+            type: array
+          factual_anchors:
+            items:
+              type: string
+            type: array
+          logline:
+            type: string
+          title:
+            type: string
+        required:
+        - title
+        - acts
+        type: object
+      response_format: json
+      skills:
+      - narrative_craft
+      tool: null
+      tool_errors: raise
+      tools: []
+      type: model
+      until: null
+  output:
+    approval:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.approval
+    film:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.film
+    frames:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.frames
+    review_score:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.review_score
+    review_summary:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.review_summary
+    scene_layout:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.scene_layout
+    script:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.script
+    storyboard:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.storyboard
+    title:
+      default: null
+      optional: false
+      ref: nodes.final_cut.output.title
+id: film-studio
+input_schema:
+  additionalProperties: false
+  properties:
+    brief:
+      minLength: 1
+      type: string
+    duration_seconds:
+      default: 60
+      maximum: 300
+      minimum: 12
+      type: integer
+    style:
+      default: architectural-walkthrough
+      type: string
+  required:
+  - brief
+  type: object
+models:
+  artist:
+    binding: artist
+    requires:
+    - text
+    - structured_output
+  director:
+    binding: main
+    requires:
+    - text
+    - structured_output
+  modeler:
+    binding: main
+    requires:
+    - text
+    - structured_output
+  reviewer:
+    binding: vision
+    requires:
+    - text
+    - structured_output
+  writer:
+    binding: main
+    requires:
+    - text
+    - structured_output
+output_schema:
+  properties:
+    approval:
+      type: object
+    film:
+      type: object
+    frames:
+      type: array
+    review_score:
+      type: number
+    review_summary:
+      type: string
+    scene_layout:
+      type: object
+    script:
+      type: object
+    storyboard:
+      type: object
+    title:
+      type: string
+  required:
+  - title
+  - film
+  - review_summary
+  - approval
+  type: object
+resources:
+  director:
+    path: prompts/director.md
+    role: prompt
+  modeler:
+    path: prompts/modeler.md
+    role: prompt
+  narrative_craft:
+    path: skills/narrative_craft.md
+    role: skill
+  reviewer:
+    path: prompts/reviewer.md
+    role: prompt
+  scene_builder:
+    path: prompts/scene_builder.md
+    role: prompt
+  screenwriter:
+    path: prompts/screenwriter.md
+    role: prompt
+  spatial_staging:
+    path: skills/spatial_staging.md
+    role: skill
+  visual_direction:
+    path: skills/visual_direction.md
+    role: skill
+spec_version: '0.3'
+tools:
+  render:
+    plugin: film.render
+    version: '1'

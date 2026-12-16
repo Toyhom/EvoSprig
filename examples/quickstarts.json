@@ -25,6 +25,9 @@
   "document-chat": {
     "documents": "documents"
   },
+  "film-studio": {
+    "profile": "deployment.example.yaml"
+  },
   "hello": {},
   "industry-environment-builder": {},
   "meeting-assistant": {},
