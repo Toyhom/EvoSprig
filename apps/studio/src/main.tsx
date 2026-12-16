@@ -168,6 +168,24 @@ function App() {
       const exactId = `${currentPrefix}/${node.id}`;
       const exact = steps.find(s => s.id === exactId);
       const fallback = exact ?? steps.filter(s => s.id.endsWith(`/${node.id}`)).at(-1);
+      const nodeType = node.data?.config?.type;
+      let iterations: number | undefined;
+      let iterationKind: 'loop' | 'map' | undefined;
+      if (nodeType === 'loop' || nodeType === 'map') {
+        const marker = nodeType === 'loop' ? 'iteration' : 'item';
+        const childPrefix = `${exactId}/${marker}-`;
+        const indices = new Set<string>();
+        for (const step of steps) {
+          if (step.id.startsWith(childPrefix)) {
+            const idx = step.id.slice(childPrefix.length).split('/')[0];
+            if (idx) indices.add(idx);
+          }
+        }
+        if (indices.size > 0) {
+          iterations = indices.size;
+          iterationKind = nodeType;
+        }
+      }
       if (fallback) {
         const dur = fallback.started && fallback.finished
           ? Math.max(0, (Date.parse(fallback.finished) - Date.parse(fallback.started)) / 1000)
@@ -176,6 +194,7 @@ function App() {
           status: fallback.status,
           durationSeconds: Number.isFinite(dur) ? dur : undefined,
           stepId: fallback.id,
+          ...(iterations ? { iterations, iterationKind } : {}),
         };
       } else if (skippedIds.has(exactId)) {
         map[node.id] = { status: 'skipped', stepId: exactId };
@@ -672,6 +691,23 @@ function App() {
                   setImproveTarget('/' + pathKey(graphPath) + '/nodes/' + nodeId);
                   setImproveStudyId('');
                   void chooseTab('improve');
+                }}
+                onRespond={async (waitPath, response) => {
+                  if (!previewRun) return;
+                  try {
+                    await api(`/runs/${previewRun.run_id}/input`, {
+                      method: 'POST',
+                      body: JSON.stringify({ path: waitPath, response }),
+                    });
+                    setSelectedRunId(previewRun.run_id);
+                    await watchRun(previewRun.run_id);
+                    if (doc) {
+                      const nextRuns: Run[] = await (await api(`/projects/${doc.id}/runs`)).json();
+                      setProjectRuns(nextRuns);
+                    }
+                  } catch (e) {
+                    error(e);
+                  }
                 }}
               />
             ) : <>

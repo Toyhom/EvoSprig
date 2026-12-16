@@ -298,6 +298,25 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   opacity: 0.62;
   border-style: dashed;
 }
+.node-status-group {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.node-iter-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-code);
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
 .node-run-pill {
   flex-shrink: 0;
   display: inline-flex;

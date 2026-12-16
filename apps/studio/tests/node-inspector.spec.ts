@@ -212,3 +212,123 @@ test('evolution trajectory renders from study events and surfaces clickable canv
   await expect(page.locator('.opt-workbench')).toBeVisible();
   await expect(page.locator('.evo-chart')).toBeVisible();
 });
+
+test('inspect supports side-by-side media compare, loop take badge, signal pills, and inline human approval', async ({ page, request }) => {
+  const id = 'inline-compare-gate-' + Date.now().toString(36);
+  const pixelA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const pixelB = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const loopBody = {
+    entry: 'check',
+    nodes: {
+      check: {
+        type: 'transform',
+        inputs: {
+          accepted: { value: true },
+          score: { value: 0.92 },
+          frames: {
+            value: [
+              { uri: pixelA, media_type: 'image/png', label: '3D White-Box Previs' },
+              { uri: pixelB, media_type: 'image/png', label: 'Calibrated Render' },
+            ],
+          },
+        },
+        output_schema: { type: 'object' },
+      },
+    },
+    edges: [],
+    output: {
+      accepted: { ref: 'nodes.check.output.accepted' },
+      score: { ref: 'nodes.check.output.score' },
+      frames: { ref: 'nodes.check.output.frames' },
+    },
+  };
+  const spec = {
+    spec_version: '0.3',
+    id,
+    input_schema: { type: 'object', properties: { brief: { type: 'string' } }, required: ['brief'] },
+    output_schema: { type: 'object' },
+    models: {},
+    tools: {},
+    resources: {},
+    graph: {
+      entry: 'prod_loop',
+      nodes: {
+        prod_loop: {
+          type: 'loop',
+          max_iterations: 2,
+          until: { left: { ref: 'input.accepted' }, op: 'truthy' },
+          body: loopBody,
+          inputs: { accepted: { value: false } },
+          output_schema: { type: 'object' },
+        },
+        approve: {
+          type: 'human',
+          inputs: {
+            frames: { ref: 'nodes.prod_loop.output.frames' },
+            score: { ref: 'nodes.prod_loop.output.score' },
+            review: { value: 'All checks passed against blockout.' },
+          },
+          output_schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { notes: { type: 'string' } },
+            required: ['notes'],
+          },
+        },
+        deliver: {
+          type: 'transform',
+          inputs: {
+            frames: { ref: 'nodes.prod_loop.output.frames' },
+            approval: { ref: 'nodes.approve.output' },
+          },
+          output_schema: { type: 'object' },
+        },
+      },
+      edges: [
+        { source: 'prod_loop', target: 'approve' },
+        { source: 'approve', target: 'deliver' },
+      ],
+      output: {
+        frames: { ref: 'nodes.deliver.output.frames' },
+        approval: { ref: 'nodes.deliver.output.approval' },
+      },
+    },
+  };
+  expect((await request.post('/api/projects', { data: { spec } })).status()).toBe(201);
+
+  await page.goto('/');
+  await page.locator(`.project[title="${id}"]`).click();
+  await expect(page.locator('.editor')).toHaveAttribute('aria-busy', 'false');
+
+  await page.getByLabel('Run input', { exact: true }).fill(JSON.stringify({ brief: 'Campus walkthrough' }));
+  await page.getByRole('button', { name: '▷ Run', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('waiting_input');
+
+  // Loop node displays compact iteration count badge on canvas.
+  await expect(page.locator('.react-flow__node[data-id="prod_loop"] .node-iter-pill')).toContainText('1 take');
+
+  // Switch to Inspect: inline approval card appears with media compare toggle & signal pills.
+  await page.getByRole('tab', { name: 'Inspect', exact: true }).click();
+  const inspectPanel = page.locator('.dbg-inspector');
+  const approvalCard = inspectPanel.locator('.dbg-approval-card');
+  await expect(approvalCard).toBeVisible();
+  await expect(approvalCard).toContainText('Approval required');
+  await expect(inspectPanel.locator('.dbg-timeline .dbg-signal-pill.is-pass').first()).toContainText('0.92');
+
+  // Toggle side-by-side Compare mode inside the media stage.
+  await approvalCard.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(approvalCard.locator('.media-compare-card')).toHaveCount(2);
+  await approvalCard.getByRole('button', { name: 'Single view', exact: true }).click();
+  await expect(approvalCard.locator('.media-stage')).toBeVisible();
+
+  // Submit human approval inline right from Inspect without opening bottom console.
+  await approvalCard.locator('input, textarea').first().fill('Looks great, ship final cut');
+  await approvalCard.getByRole('button', { name: 'Submit and continue', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('succeeded', { timeout: 15000 });
+  await expect(approvalCard).toBeHidden();
+
+  // Final output card also offers side-by-side Compare mode.
+  const finalCard = inspectPanel.locator('.dbg-section-card').last();
+  await finalCard.getByRole('button', { name: 'Compare', exact: true }).click();
+  await expect(finalCard.locator('.media-compare-card')).toHaveCount(2);
+});

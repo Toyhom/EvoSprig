@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import re
 import secrets
 import shutil
@@ -93,6 +94,19 @@ def _sanitize_trace_value(value: Any, *, max_chars: int = 2400, max_depth: int =
                 result[key] = _sanitize_trace_value(item, max_chars=max_chars, max_depth=max_depth - 1)
         return result
     return value
+
+
+def _extract_step_signal(output: Any) -> dict[str, Any] | None:
+    if not isinstance(output, dict):
+        return None
+    signal: dict[str, Any] = {}
+    score = output.get("score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score):
+        signal["score"] = round(float(score), 2)
+    accepted = output.get("accepted")
+    if isinstance(accepted, bool):
+        signal["accepted"] = accepted
+    return signal or None
 
 
 def _event_duration_seconds(events: list[dict[str, Any]]) -> float | None:
@@ -533,6 +547,11 @@ def create_app(
         }:
             raise KeyError("run not found")
         checkpoint = record["checkpoint"]
+        step_signals = {
+            nid: sig
+            for nid, slot in checkpoint.get("nodes", {}).items()
+            if isinstance(slot, dict) and (sig := _extract_step_signal(slot.get("output")))
+        }
         return {
             "run_id": run_id,
             "project_id": record["scope"]["project"],
@@ -546,6 +565,7 @@ def create_app(
             "duration_seconds": checkpoint["active_seconds"],
             "events": journal.events(run_id, after=max(0, after)),
             "cancel_requested": record["cancel_requested"],
+            "step_signals": step_signals,
         }
 
     @app.get("/api/runs/{run_id}/nodes/{node_path:path}")
@@ -615,6 +635,11 @@ def create_app(
                 "name": cid.rsplit("/", 1)[-1],
                 "status": cp_nodes.get(cid, {}).get("status", "unknown"),
                 "duration_seconds": _event_duration_seconds(child_events_map.get(cid, [])),
+                **(
+                    {"signal": sig}
+                    if (sig := _extract_step_signal(cp_nodes.get(cid, {}).get("output")))
+                    else {}
+                ),
             }
             for cid in child_order[:60]
         ]

@@ -312,3 +312,47 @@ async def test_project_media_endpoint_serves_allowed_assets_and_blocks_traversal
         assert (await client.get("/api/projects/debug-demo/media/secret.txt")).status_code == 404
         assert (await client.get("/api/projects/debug-demo/media/missing.png")).status_code == 404
         assert (await client.get("/api/projects/debug-demo/media/..%2Foutside.png")).status_code == 404
+
+
+async def test_run_exposes_generic_step_signals_and_loop_child_signals(tmp_path):
+    body = (
+        Builder("pass", {"type": "object"}, {"type": "object"}, spec_version="0.3")
+        .node(
+            "check",
+            "transform",
+            inputs={"accepted": {"value": True}, "score": {"value": 0.91}},
+            output_schema={"type": "object"},
+        )
+        .output(accepted={"ref": "nodes.check.output.accepted"}, score={"ref": "nodes.check.output.score"})
+        .build_spec()
+        .graph.model_dump(mode="json")
+    )
+    spec = (
+        Builder("signal-demo", {"type": "object"}, {"type": "object"}, spec_version="0.3")
+        .node(
+            "rev_loop",
+            "loop",
+            body=body,
+            max_iterations=2,
+            until={"left": {"ref": "input.accepted"}, "op": "truthy"},
+            inputs={"accepted": {"value": False}},
+            output_schema={"type": "object"},
+        )
+        .output(result={"ref": "nodes.rev_loop.output"})
+        .build_spec()
+    )
+    app = create_app(tmp_path)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+        assert (await client.post("/api/projects", json={"spec": spec.model_dump()})).status_code == 201
+        started = (await client.post("/api/projects/signal-demo/runs", json={"input": {}, "revision": 1, "mock": True})).json()
+        run_id = started["run_id"]
+        for _ in range(40):
+            run = (await client.get(f"/api/runs/{run_id}")).json()
+            if run["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.05)
+        assert run["status"] == "succeeded"
+        assert run["step_signals"]["graph/rev_loop/iteration-0/check"] == {"score": 0.91, "accepted": True}
+        detail = (await client.get(f"/api/runs/{run_id}/nodes/graph/rev_loop")).json()
+        check_child = next(c for c in detail["children"] if c["name"] == "check")
+        assert check_child["signal"] == {"score": 0.91, "accepted": True}

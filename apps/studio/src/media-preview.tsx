@@ -84,46 +84,136 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
     const audios = assets.filter(a => a.kind === 'audio');
     return [...videos, ...images, ...audios];
   }, [assets]);
+  const images = useMemo(() => ordered.filter(a => a.kind === 'image'), [ordered]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [comparing, setComparing] = useState(false);
+  const [leftIdx, setLeftIdx] = useState(0);
+  const [rightIdx, setRightIdx] = useState(1);
+
   if (!ordered.length) return null;
   const safeIndex = selectedIndex < ordered.length ? selectedIndex : 0;
   const current = ordered[safeIndex];
+  const canCompare = images.length >= 2;
+  const isCompare = canCompare && comparing;
+  const safeLeft = leftIdx < images.length ? leftIdx : 0;
+  const safeRight = rightIdx < images.length ? rightIdx : Math.min(1, images.length - 1);
+  const leftAsset = images[safeLeft];
+  const rightAsset = images[safeRight];
+  const shortLabel = (label: string) => label.split('/').pop()?.trim() || label;
 
   return (
     <div className="output-media-stage">
-      <div className={`media-stage${current.kind === 'audio' ? ' is-audio' : ''}`}>
-        {current.kind === 'video' ? (
-          <video
-            key={current.uri}
-            src={current.uri}
-            poster={current.poster}
-            controls
-            preload="metadata"
-            playsInline
-          />
-        ) : current.kind === 'audio' ? (
-          <div className="media-audio-stage">
-            <span className="media-audio-tag">AUDIO</span>
-            <audio key={current.uri} src={current.uri} controls preload="metadata" />
+      {isCompare && leftAsset && rightAsset ? (
+        <div className="media-compare-panel" aria-label={lang === 'zh' ? '媒体并排对比' : 'Side-by-side media comparison'}>
+          <div className="media-compare-grid">
+            <figure className="media-compare-card">
+              <div className="media-compare-frame">
+                <img src={leftAsset.uri} alt={leftAsset.label} referrerPolicy="no-referrer" />
+              </div>
+              <figcaption>
+                {images.length > 2 ? (
+                  <select
+                    className="media-compare-select"
+                    aria-label={lang === 'zh' ? '左侧对比图' : 'Left comparison image'}
+                    value={safeLeft}
+                    onChange={e => setLeftIdx(Number(e.target.value))}
+                  >
+                    {images.map((item, idx) => (
+                      <option key={item.uri} value={idx}>{shortLabel(item.label)}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span title={leftAsset.label}>{shortLabel(leftAsset.label)}</span>
+                )}
+              </figcaption>
+            </figure>
+            <figure className="media-compare-card">
+              <div className="media-compare-frame">
+                <img src={rightAsset.uri} alt={rightAsset.label} referrerPolicy="no-referrer" />
+              </div>
+              <figcaption>
+                {images.length > 2 ? (
+                  <select
+                    className="media-compare-select"
+                    aria-label={lang === 'zh' ? '右侧对比图' : 'Right comparison image'}
+                    value={safeRight}
+                    onChange={e => setRightIdx(Number(e.target.value))}
+                  >
+                    {images.map((item, idx) => (
+                      <option key={item.uri} value={idx}>{shortLabel(item.label)}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <span title={rightAsset.label}>{shortLabel(rightAsset.label)}</span>
+                )}
+              </figcaption>
+            </figure>
           </div>
-        ) : (
-          <img key={current.uri} src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
-        )}
-      </div>
-      <div className="media-stage-meta">
-        <span className="media-stage-label" title={current.label}>{current.label}</span>
-        <a href={current.uri} target="_blank" rel="noopener noreferrer">
-          {lang === 'zh' ? '打开原文件' : 'Open'}
-        </a>
-      </div>
+          <div className="media-stage-meta">
+            <span className="media-stage-label">
+              {lang === 'zh' ? `并排对比 · ${images.length} 张画面` : `Side-by-side · ${images.length} frames`}
+            </span>
+            <div className="media-stage-actions">
+              <button
+                type="button"
+                className="media-mode-btn active"
+                aria-pressed={true}
+                onClick={() => setComparing(false)}
+              >
+                {lang === 'zh' ? '单屏视图' : 'Single view'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className={`media-stage${current.kind === 'audio' ? ' is-audio' : ''}`}>
+            {current.kind === 'video' ? (
+              <video
+                key={current.uri}
+                src={current.uri}
+                poster={current.poster}
+                controls
+                preload="metadata"
+                playsInline
+              />
+            ) : current.kind === 'audio' ? (
+              <div className="media-audio-stage">
+                <span className="media-audio-tag">AUDIO</span>
+                <audio key={current.uri} src={current.uri} controls preload="metadata" />
+              </div>
+            ) : (
+              <img key={current.uri} src={current.uri} alt={current.label} referrerPolicy="no-referrer" />
+            )}
+          </div>
+          <div className="media-stage-meta">
+            <span className="media-stage-label" title={current.label}>{current.label}</span>
+            <div className="media-stage-actions">
+              {canCompare && (
+                <button
+                  type="button"
+                  className="media-mode-btn"
+                  aria-pressed={false}
+                  onClick={() => setComparing(true)}
+                >
+                  {lang === 'zh' ? '并排对比' : 'Compare'}
+                </button>
+              )}
+              <a href={current.uri} target="_blank" rel="noopener noreferrer">
+                {lang === 'zh' ? '打开原文件' : 'Open'}
+              </a>
+            </div>
+          </div>
+        </>
+      )}
       {ordered.length > 1 && (
         <div className="thumb-row" role="list" aria-label={lang === 'zh' ? '输出媒体列表' : 'Output media'}>
           {ordered.slice(0, 6).map((asset, idx) => (
             <button
               type="button"
               key={asset.uri}
-              className={`thumb-btn${idx === safeIndex ? ' active' : ''}`}
-              onClick={() => setSelectedIndex(idx)}
+              className={`thumb-btn${!isCompare && idx === safeIndex ? ' active' : ''}`}
+              onClick={() => { setComparing(false); setSelectedIndex(idx); }}
             >
               {asset.kind === 'image' ? (
                 <img src={asset.uri} alt={asset.label} loading="lazy" referrerPolicy="no-referrer" />
@@ -134,7 +224,7 @@ export function OutputMediaStage({ value, lang }: { value: unknown; lang: Lang }
               ) : (
                 <div className="thumb-video-fallback">MP4</div>
               )}
-              <span>{asset.label.split('/').pop()?.trim() || asset.label}</span>
+              <span>{shortLabel(asset.label)}</span>
             </button>
           ))}
         </div>
