@@ -5,7 +5,6 @@ from collections import deque
 
 from evosprig.core.protocols import ModelRequest, ModelResponse, Usage
 
-
 _SCHEMA_MARKER = "\nReturn a JSON object matching this JSON Schema: "
 
 

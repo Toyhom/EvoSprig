@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import re
 import sys
 from pathlib import Path
@@ -11,11 +10,9 @@ from pathlib import Path
 import httpx
 
 from evosprig.core.journal import Scope
-from evosprig.core.protocols import ModelResponse, Tool, ToolRegistry
 from evosprig.core.runtime import Runtime
 from evosprig.core.spec import load_spec
 from evosprig.core.version import compile_agent
-from evosprig.plugins.mock import MockProvider
 from evosprig.plugins.sqlite_journal import SQLiteJournal
 from evosprig.server.app import create_app
 

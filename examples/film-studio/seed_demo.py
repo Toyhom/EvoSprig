@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+from render import ensure_demo_assets
 
 from evosprig.config import make_models
 from evosprig.core.journal import Scope
@@ -33,7 +34,6 @@ from evosprig.plugins.mock import MockProvider
 from evosprig.plugins.sqlite_journal import SQLiteJournal
 from evosprig.plugins.sqlite_projects import ProjectStore
 from evosprig.plugins.sqlite_studies import StudyStore
-from render import ensure_demo_assets
 
 HERE = Path(__file__).resolve().parent
 

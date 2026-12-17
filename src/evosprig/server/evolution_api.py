@@ -1,9 +1,9 @@
 """Evaluation, candidate comparison and manual release routes."""
 
-from dataclasses import asdict
 import json
-from pathlib import Path
 import re
+from dataclasses import asdict
+from pathlib import Path
 
 import yaml
 from fastapi import HTTPException
@@ -12,7 +12,11 @@ from pydantic import Field
 from evosprig.config import make_models
 from evosprig.core.runtime import Runtime
 from evosprig.core.spec import AgentSpec, Contract, ModelRequirement
-from evosprig.evaluation.slice import metric_target_nodes, slice_spec_for_metric, target_within_closure
+from evosprig.evaluation.slice import (
+    metric_target_nodes,
+    slice_spec_for_metric,
+    target_within_closure,
+)
 from evosprig.evaluation.suite import EvalSuite, Metric
 from evosprig.evolution.study import StudyConfig
 from evosprig.plugins.mock import MockProvider
