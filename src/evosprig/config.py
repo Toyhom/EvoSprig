@@ -39,7 +39,7 @@ def model_contract(spec: AgentSpec) -> dict:
 def make_models(spec: AgentSpec, profile: str | Path | None = None, mock: bool = False) -> dict:
     bindings = {item.binding for item in spec.models.values()}
     if mock:
-        return {name: MockProvider() for name in bindings}
+        return {name: MockProvider(conform_schema=True) for name in bindings}
     if not bindings:
         return {}
     from evosprig.plugins.openai_compatible import Connection, OpenAICompatibleProvider
@@ -81,7 +81,7 @@ def restore_models(metadata: dict) -> dict:
     models = {}
     for name, binding in metadata.items():
         if binding["adapter"] == "MockProvider":
-            models[name] = MockProvider()
+            models[name] = MockProvider(conform_schema=True)
         elif binding["adapter"] == "OpenAICompatibleProvider" and "connection" in binding:
             from evosprig.plugins.openai_compatible import Connection, OpenAICompatibleProvider
 

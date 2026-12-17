@@ -239,9 +239,23 @@ export function WorkflowNode({ id, data, selected }: NodeProps<WorkflowFlowNode>
           <div className="node-title-row">
             <strong title={id}>{readable(id)}</strong>
             {runState ? (
-              <span className={`node-run-pill status-${runState.status}`} title={runState.status}>
-                <span className={`step-dot step-${runState.status}`} aria-hidden="true" />
-                <span>{runDur || type}</span>
+              <span className="node-status-group">
+                {runState.iterations && runState.iterations > 0 && (
+                  <span
+                    className="node-iter-pill"
+                    title={runState.iterationKind === 'loop'
+                      ? say(`已执行 ${runState.iterations} 轮`, `${runState.iterations} ${runState.iterations === 1 ? 'take' : 'takes'}`)
+                      : say(`已处理 ${runState.iterations} 项`, `${runState.iterations} ${runState.iterations === 1 ? 'item' : 'items'}`)}
+                  >
+                    {runState.iterationKind === 'loop'
+                      ? say(`${runState.iterations} 轮`, `${runState.iterations} ${runState.iterations === 1 ? 'take' : 'takes'}`)
+                      : say(`${runState.iterations} 项`, `${runState.iterations} ${runState.iterations === 1 ? 'item' : 'items'}`)}
+                  </span>
+                )}
+                <span className={`node-run-pill status-${runState.status}`} title={runState.status}>
+                  <span className={`step-dot step-${runState.status}`} aria-hidden="true" />
+                  <span>{runDur || type}</span>
+                </span>
               </span>
             ) : (
               <span className="node-type">{type}</span>

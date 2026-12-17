@@ -1,0 +1,66 @@
+models:
+  main:
+    api_key_env: DEEPSEEK_API_KEY
+    base_url: https://api.deepseek.com
+    model: deepseek-flash
+    timeout_seconds: 180
+    options:
+      thinking:
+        type: disabled
+  artist:
+    api_key_env: EVOSPRIG_ARTIST_API_KEY
+    base_url: https://api.compatible-provider.example/v1
+    api_mode: responses
+    model: film-production-pro
+    timeout_seconds: 1800
+    send_sampling_parameters: false
+    options:
+      reasoning:
+        effort: high
+  vision:
+    api_key_env: EVOSPRIG_VISION_API_KEY
+    base_url: https://api.compatible-provider.example/v1
+    model: vision-reviewer
+    capabilities:
+      - text
+      - structured_output
+      - vision
+    timeout_seconds: 300
+tools:
+  film.render:
+    auth_env: EVOSPRIG_RENDER_TOKEN
+    description: Render 3D scene pass and return preview frames, vision review images, and candidate MP4 clip
+    endpoint: http://127.0.0.1:18890/jobs
+    kind: external_http
+    name: film.render
+    job_timeout_seconds: 600.0
+    input_schema:
+      type: object
+      properties:
+        storyboard:
+          type: object
+        scene_layout:
+          type: object
+        shot_package:
+          type: object
+      required:
+        - storyboard
+        - shot_package
+    output_schema:
+      type: object
+      properties:
+        job_id:
+          type: string
+        duration_seconds:
+          type: number
+        film:
+          type: object
+        frames:
+          type: array
+        review_images:
+          type: array
+        metrics:
+          type: object
+      required:
+        - job_id
+        - film

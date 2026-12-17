@@ -25,6 +25,11 @@ export type Spec = {
 export type Document = { canvas?: import("./canvas").CanvasState; id: string; revision: number; spec: Spec; spec_hash: string; resources: Record<string,string>|null; layout: Record<string, { x: number; y: number }> };
 export type Api = (path: string, init?: RequestInit) => Promise<Response>;
 export type Lang = 'zh'|'en';
+export type StepSignal = {
+  score?: number;
+  accepted?: boolean;
+};
+
 export type Run = {
   run_id: string;
   agent_version: string;
@@ -36,6 +41,7 @@ export type Run = {
   duration_seconds?: number;
   events: Json[];
   waiting: { path: string; kind: string; input?: unknown; schema?: Json }[];
+  step_signals?: Record<string, StepSignal>;
 };
 
 export type NodeExecutionEvent = {
@@ -75,6 +81,7 @@ export type NodeChildSummary = {
   name: string;
   status: string;
   duration_seconds?: number | null;
+  signal?: StepSignal;
 };
 
 export type NodeExecutionDetail = {
@@ -98,6 +105,8 @@ export type NodeRunBadge = {
   status: string;
   durationSeconds?: number;
   stepId: string;
+  iterations?: number;
+  iterationKind?: 'loop' | 'map';
 };
 
 export type NodeEvolutionBadge = {

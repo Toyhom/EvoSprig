@@ -372,6 +372,15 @@ async def execute_study(
             gate = config.gate.assess(
                 reports["release"]["baseline"], reports["release"]["selected"]
             )
+            if (
+                method_result.get("status") == "budget_exhausted"
+                and selected.version_id == base.version_id
+            ):
+                status = "budget_exhausted"
+                error = (
+                    "search stopped because the configured budget was exhausted "
+                    "before finding a better candidate"
+                )
         except BudgetExceeded:
             status = "canceled" if cancel and cancel.is_set() else "budget_exhausted"
             error = "validation did not complete within the configured budget"
@@ -383,6 +392,8 @@ async def execute_study(
             "status": status,
             "error": error,
             "method": method_result,
+            "search_status": method_result.get("status"),
+            "candidate_changed": selected.version_id != base.version_id,
             "base_version": base.version_id,
             "selected_version": selected.version_id,
             "suite_id": suite.suite_id,

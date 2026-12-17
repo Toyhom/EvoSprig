@@ -1,13 +1,14 @@
 import {useEffect, useRef, useState} from 'react';
 import type {Document, Lang} from './types';
 
-export type Schema = {type?:string;properties?:Record<string,Schema>;items?:Schema;enum?:unknown[];default?:unknown;required?:string[];description?:string;minimum?:number;maximum?:number;minLength?:number;maxLength?:number};
+export type Schema = {type?:string;title?:string;properties?:Record<string,Schema>;items?:Schema;enum?:unknown[];oneOf?:{const?:unknown;title?:string}[];default?:unknown;required?:string[];description?:string;minimum?:number;maximum?:number;minLength?:number;maxLength?:number};
 type Plan = {selected:string[];path:string[];boundary:{reference:string;source:string;field:string;optional:boolean;schema:Schema}[];upstream:Record<string,unknown>;previous_input?:Record<string,unknown>;source_contexts:string[];source_prefix:string;input_schema:{properties:{project:Schema;upstream:Schema}}};
 type Api = (path:string,init?:RequestInit)=>Promise<Response>;
 
 export function empty(schema:Schema):unknown {
   if(schema.default!==undefined)return schema.default;
   if(schema.enum?.length)return schema.enum[0];
+  if(schema.oneOf?.length&&schema.oneOf[0].const!==undefined)return schema.oneOf[0].const;
   if(schema.type==='object')return fillDefaults(schema,{});
   if(schema.type==='array')return [];
   if(schema.type==='boolean')return false;
@@ -29,17 +30,23 @@ export function fillDefaults(schema:Schema,value:unknown):unknown {
 }
 
 export function ValueField({schema,value,onChange,label,lang}:{schema:Schema;value:unknown;onChange:(v:unknown)=>void;label:string;lang:Lang}) {
-  if(schema.enum)return <label>{label}<select aria-label={label} value={JSON.stringify(value??schema.enum[0])} onChange={e=>onChange(JSON.parse(e.target.value))}>{schema.enum.map(v=><option key={JSON.stringify(v)} value={JSON.stringify(v)}>{String(v)}</option>)}</select></label>;
-  if(schema.type==='object'&&schema.properties){const object=(value??{}) as Record<string,unknown>;return <fieldset className="debug-fields"><legend>{label}</legend>{Object.entries(schema.properties).map(([key,s])=>{
+  const displayLabel=schema.title||label;
+  if(schema.oneOf?.length&&schema.oneOf.every(opt=>opt.const!==undefined)){
+    const fallback=schema.oneOf[0].const;
+    return <label>{displayLabel}<select aria-label={displayLabel} value={JSON.stringify(value??fallback)} onChange={e=>onChange(JSON.parse(e.target.value))}>{schema.oneOf.map(opt=><option key={JSON.stringify(opt.const)} value={JSON.stringify(opt.const)}>{opt.title??String(opt.const)}</option>)}</select></label>;
+  }
+  if(schema.enum)return <label>{displayLabel}<select aria-label={displayLabel} value={JSON.stringify(value??schema.enum[0])} onChange={e=>onChange(JSON.parse(e.target.value))}>{schema.enum.map(v=><option key={JSON.stringify(v)} value={JSON.stringify(v)}>{String(v)}</option>)}</select></label>;
+  if(schema.type==='object'&&schema.properties){const object=(value??{}) as Record<string,unknown>;return <fieldset className="debug-fields"><legend>{displayLabel}</legend>{Object.entries(schema.properties).map(([key,s])=>{
+    const childLabel=s.title||key;
     const optional=!schema.required?.includes(key);
-    if(optional&&!(key in object))return <button key={key} onClick={()=>onChange({...object,[key]:empty(s)})}>{lang==='zh'?`添加可选项 ${key}`:`Add optional ${key}`}</button>;
-    return <div key={key}><ValueField schema={s} value={object[key]} onChange={v=>onChange({...object,[key]:v})} label={key} lang={lang}/>{optional&&<button onClick={()=>{const next={...object};delete next[key];onChange(next);}}>{lang==='zh'?`移除可选项 ${key}`:`Remove optional ${key}`}</button>}</div>;
+    if(optional&&!(key in object))return <button key={key} onClick={()=>onChange({...object,[key]:empty(s)})}>{lang==='zh'?`添加可选项 ${childLabel}`:`Add optional ${childLabel}`}</button>;
+    return <div key={key}><ValueField schema={s} value={object[key]} onChange={v=>onChange({...object,[key]:v})} label={childLabel} lang={lang}/>{optional&&<button onClick={()=>{const next={...object};delete next[key];onChange(next);}}>{lang==='zh'?`移除可选项 ${childLabel}`:`Remove optional ${childLabel}`}</button>}</div>;
   })}</fieldset>;}
-  if(schema.type==='array'&&schema.items){const items=Array.isArray(value)?value:[];return <fieldset className="debug-fields"><legend>{label}</legend>{items.map((v,i)=><div key={i}><ValueField schema={schema.items!} value={v} onChange={next=>onChange(items.map((old,j)=>j===i?next:old))} label={`${label} ${i+1}`} lang={lang}/><button onClick={()=>onChange(items.filter((_,j)=>j!==i))}>{lang==='zh'?'移除':'Remove'}</button></div>)}<button onClick={()=>onChange([...items,empty(schema.items!)])}>{lang==='zh'?'添加一项':'Add item'}</button></fieldset>;}
-  if(schema.type==='boolean')return <label className="check"><input type="checkbox" checked={!!value} onChange={e=>onChange(e.target.checked)}/>{label}</label>;
-  if(schema.type==='number'||schema.type==='integer')return <label>{label}<input aria-label={label} type="number" min={schema.minimum} max={schema.maximum} step={schema.type==='integer'?1:'any'} value={typeof value==='number'?value:''} onChange={e=>onChange(e.target.value===''?undefined:Number(e.target.value))}/>{schema.description&&<small>{schema.description}</small>}</label>;
-  if(schema.type==='string')return <label>{label}<textarea aria-label={label} required={(schema.minLength??0)>0} minLength={schema.minLength} maxLength={schema.maxLength} value={typeof value==='string'?value:''} onChange={e=>onChange(e.target.value)}/>{schema.description&&<small>{schema.description}</small>}</label>;
-  return <JsonField value={value??{}} onChange={onChange} label={label} lang={lang}/>;
+  if(schema.type==='array'&&schema.items){const items=Array.isArray(value)?value:[];return <fieldset className="debug-fields"><legend>{displayLabel}</legend>{items.map((v,i)=><div key={i}><ValueField schema={schema.items!} value={v} onChange={next=>onChange(items.map((old,j)=>j===i?next:old))} label={`${displayLabel} ${i+1}`} lang={lang}/><button onClick={()=>onChange(items.filter((_,j)=>j!==i))}>{lang==='zh'?'移除':'Remove'}</button></div>)}<button onClick={()=>onChange([...items,empty(schema.items!)])}>{lang==='zh'?'添加一项':'Add item'}</button></fieldset>;}
+  if(schema.type==='boolean')return <label className="check"><input type="checkbox" checked={!!value} onChange={e=>onChange(e.target.checked)}/>{displayLabel}</label>;
+  if(schema.type==='number'||schema.type==='integer')return <label>{displayLabel}<input aria-label={displayLabel} type="number" min={schema.minimum} max={schema.maximum} step={schema.type==='integer'?1:'any'} value={typeof value==='number'?value:''} onChange={e=>onChange(e.target.value===''?undefined:Number(e.target.value))}/>{schema.description&&<small>{schema.description}</small>}</label>;
+  if(schema.type==='string')return <label>{displayLabel}<textarea aria-label={displayLabel} required={(schema.minLength??0)>0} minLength={schema.minLength} maxLength={schema.maxLength} value={typeof value==='string'?value:''} onChange={e=>onChange(e.target.value)}/>{schema.description&&<small>{schema.description}</small>}</label>;
+  return <JsonField value={value??{}} onChange={onChange} label={displayLabel} lang={lang}/>;
 }
 
 function JsonField({value,onChange,label,lang}:{value:unknown;onChange:(v:unknown)=>void;label:string;lang:Lang}) {

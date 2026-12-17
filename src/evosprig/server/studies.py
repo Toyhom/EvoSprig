@@ -89,7 +89,12 @@ class StudyWorker:
                 on_usage=lambda usage: update(usage=usage),
                 cancel=cancel,
             )
-            update(status=result["status"], result=result, usage=result["usage"])
+            update(
+                status=result["status"],
+                result=result,
+                error=result.get("error"),
+                usage=result["usage"],
+            )
         except LeaseLost:
             cancel.set()
         except Exception as exc:

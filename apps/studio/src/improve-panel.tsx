@@ -3,28 +3,78 @@ import { Icon } from './studio-ui';
 import { OutputMediaStage, mediaAssets } from './media-preview';
 import { usedResources, type Api, type Document, type Graph, type Lang, type NodeSpec } from './types';
 
-type Props = { doc: Document; api: Api; lang: Lang; onError: (error: unknown) => void; dirty: boolean; initialTarget?: string; initialStudyId?: string };
+type Props = {
+  doc: Document;
+  api: Api;
+  lang: Lang;
+  onError: (error: unknown) => void;
+  dirty: boolean;
+  initialTarget?: string;
+  initialStudyId?: string;
+  onRunRelease?: (versionId: string) => void;
+  onExportRelease?: (versionId: string) => void;
+};
 const json = (value: unknown) => JSON.stringify(value, null, 2);
 const post = (body?: unknown): RequestInit => ({ method: 'POST', ...(body ? { body: JSON.stringify(body) } : {}) });
 const say = (lang: Lang, zh: string, en: string) => (lang === 'zh' ? zh : en);
 
-type SuiteInfo = { suite_id: string; suite: { id: string; search: unknown[]; selection: unknown[]; release: unknown[]; test: unknown[] } };
+type MetricSpec = {
+  kind?: string;
+  target?: string;
+  node?: string | null;
+  components?: MetricSpec[];
+};
+type SuiteInfo = {
+  suite_id: string;
+  suite: {
+    id: string;
+    metric?: MetricSpec;
+    search: unknown[];
+    selection: unknown[];
+    release: unknown[];
+    test: unknown[];
+  };
+};
+
+function suiteTargetNode(metric?: MetricSpec): string | null {
+  if (!metric) return null;
+  if (metric.kind === 'composite' && Array.isArray(metric.components) && metric.components.length) {
+    const nodes = new Set<string>();
+    for (const child of metric.components) {
+      const target = suiteTargetNode(child);
+      if (!target) return null;
+      nodes.add(target);
+    }
+    return nodes.size === 1 ? [...nodes][0] : null;
+  }
+  return metric.target === 'node' && metric.node ? metric.node : null;
+}
+type PresetSuite = {
+  id: string;
+  description?: string;
+  target_node?: string | null;
+  suite: Record<string, unknown>;
+};
 type ReportSummary = { score: number; count: number; tags: Record<string, number> };
 type HistoryPoint = { score?: number; search_score?: number; selection_score?: number; round?: number; label?: string };
 export type StudyEvent = { sequence?: number; time?: number; type: string; data?: Record<string, unknown> };
 export type Study = {
   id: string;
   status: string;
+  base_version?: string;
   created_at?: number;
   events?: StudyEvent[];
   usage: Record<string, number>;
   error: string | null;
   config: { method: string; target?: { node: string; modules?: string[] } };
   result: null | {
+    base_version?: string;
     selected_version: string;
+    candidate_changed?: boolean;
+    search_status?: string;
     gate: { passed: boolean; gain?: number; reasons: string[] };
     reports: Record<string, Record<string, ReportSummary>>;
-    method: { implementation?: string; stop_reason?: string; history?: HistoryPoint[] };
+    method: { implementation?: string; status?: string; stop_reason?: string; history?: HistoryPoint[] };
     usage: Record<string, number>;
   };
 };
@@ -397,10 +447,13 @@ function ScoreTrajectoryChart({ study, studies, lang }: { study: Study; studies:
   );
 }
 
-export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, initialStudyId }: Props) {
+export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, initialStudyId, onRunRelease, onExportRelease }: Props) {
   const nodes = useMemo(() => editableNodes(doc.spec.graph), [doc.spec.graph]);
   const [configOpen, setConfigOpen] = useState(false);
   const [suites, setSuites] = useState<SuiteInfo[]>([]);
+  const [presets, setPresets] = useState<PresetSuite[]>([]);
+  const [loadingPreset, setLoadingPreset] = useState(false);
+  const [scopeInputsToNode, setScopeInputsToNode] = useState(() => Object.keys(doc.spec.tools ?? {}).length > 0);
   const [studies, setStudies] = useState<Study[]>([]);
   const [release, setRelease] = useState<Release>({ revision: 0, version_id: null });
   const [suiteId, setSuiteId] = useState('');
@@ -434,9 +487,9 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
   const [demoPool, setDemoPool] = useState(1);
   const [maxDemos, setMaxDemos] = useState(1);
   const [demoThreshold, setDemoThreshold] = useState(0.5);
-  const [maxEval, setMaxEval] = useState(40);
-  const [maxCalls, setMaxCalls] = useState(20);
-  const [maxTokens, setMaxTokens] = useState(20000);
+  const [maxEval, setMaxEval] = useState(48);
+  const [maxCalls, setMaxCalls] = useState(40);
+  const [maxTokens, setMaxTokens] = useState(60000);
   const [maxCandidates, setMaxCandidates] = useState(10);
   const [maxSeconds, setMaxSeconds] = useState(120);
   const [minGain, setMinGain] = useState(0);
@@ -453,6 +506,16 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
   const [adoptNotice, setAdoptNotice] = useState('');
 
   const available = [...usedResources(doc.spec)];
+  const proposerBindings = useMemo(() => {
+    const grouped = new Map<string, string[]>();
+    for (const [alias, spec] of Object.entries(doc.spec.models)) {
+      const binding = spec.binding || alias;
+      const list = grouped.get(binding) ?? [];
+      list.push(alias);
+      grouped.set(binding, list);
+    }
+    return Array.from(grouped.entries()).map(([binding, aliases]) => ({ binding, aliases }));
+  }, [doc.spec.models]);
   const targetNode = nodes.find(item => item.path === targetPath)?.node;
   const nodeResources = targetNode
     ? Array.from(new Set([
@@ -503,6 +566,40 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
     api('/evolution/methods').then(r => r.json()).then(setMethods).catch(onError);
   }, [api]);
 
+  useEffect(() => {
+    let alive = true;
+    setPresets([]);
+    setScopeInputsToNode(Object.keys(doc.spec.tools ?? {}).length > 0);
+    api(base + '/preset-suites')
+      .then(r => (r.ok ? r.json() : []))
+      .then((items: PresetSuite[]) => { if (alive && Array.isArray(items)) setPresets(items); })
+      .catch(() => { /* optional presets endpoint */ });
+    return () => { alive = false; };
+  }, [base, api, doc.id]);
+
+  async function importPresetSuite(preset: PresetSuite) {
+    setLoadingPreset(true);
+    try {
+      const response = await (await api(base + '/suites', post(preset.suite))).json();
+      setSuiteId(response.suite_id);
+      setMaxCalls(c => Math.max(c, 60));
+      setMaxEval(e => Math.max(e, 48));
+      setMaxTokens(t => Math.max(t, 120000));
+      if (preset.target_node && preset.target_node.startsWith('graph/')) {
+        const nodeName = preset.target_node.slice('graph/'.length);
+        const pointer = `/graph/nodes/${nodeName}`;
+        if (nodes.some(item => item.path === pointer)) {
+          chooseTarget(pointer, 'prompt');
+        }
+      }
+      await refresh();
+    } catch (e) {
+      onError(e);
+    } finally {
+      setLoadingPreset(false);
+    }
+  }
+
   useEffect(() => { setComparison(null); setActiveDiffKey(''); setAdoptNotice(''); }, [activeId, doc.id]);
 
   async function refresh() {
@@ -542,7 +639,7 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
   const selectedStudyStatus = selected?.status ?? '';
   const hasReleaseComparison = Boolean(selected?.result?.reports?.release?.baseline && selected?.result?.reports?.release?.selected);
   useEffect(() => {
-    if (!selectedStudyId || selectedStudyStatus !== 'completed' || !hasReleaseComparison) return;
+    if (!selectedStudyId || !['completed', 'budget_exhausted'].includes(selectedStudyStatus) || !hasReleaseComparison) return;
     let alive = true;
     api(`${base}/studies/${selectedStudyId}/comparison?split=release`)
       .then(r => r.json())
@@ -610,8 +707,40 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
     }
   }
 
+  const isBudgetExhausted = Boolean(
+    selected && (
+      selected.status === 'budget_exhausted' ||
+      selected.result?.search_status === 'budget_exhausted' ||
+      selected.result?.method?.status === 'budget_exhausted'
+    )
+  );
+  const selectedBaseVersion = selected?.result?.base_version || selected?.base_version;
+  const isUnchanged = Boolean(
+    selected?.result && (
+      selected.result.candidate_changed === false ||
+      (selectedBaseVersion && selected.result.selected_version === selectedBaseVersion) ||
+      comparison?.data.candidate_changed === false
+    )
+  );
+  const releaseGain = typeof selected?.result?.gate.gain === 'number'
+    ? selected.result.gate.gain
+    : (kpi ? kpi.selected - kpi.baseline : 0);
+  const isTied = Boolean(selected?.result && !isUnchanged && releaseGain <= 1e-6);
+  const canAdopt = Boolean(
+    selected?.result &&
+    selected.status === 'completed' &&
+    selected.result.gate.passed &&
+    !isUnchanged &&
+    !isTied
+  );
+  const isAdoptedActive = Boolean(
+    selected?.result &&
+    !isUnchanged &&
+    release.version_id === selected.result.selected_version
+  );
+
   async function adoptSelected(study: Study) {
-    if (!study.result?.gate.passed) return;
+    if (!canAdopt) return;
     setAdopting(true);
     setAdoptNotice('');
     try {
@@ -622,7 +751,7 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
       }
       await api(base + '/release', post({ study_id: study.id, release_revision: currentRev }));
       await refresh();
-      setAdoptNotice(say(lang, '已采纳并设为当前发布版本', 'Adopted as active release'));
+      setAdoptNotice(say(lang, '已采纳并设为当前发布版本，可直接运行或导出验证。', 'Adopted as active release. Run or export it directly below.'));
     } catch (e) {
       onError(e);
     } finally {
@@ -661,9 +790,23 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
             <span className="target-sep">·</span>
             <span className="target-mod">{moduleDisplay}</span>
           </button>
-          <span className="meta-pill">
-            {suite ? `${suite.suite.id} · ${suiteTotal} ${say(lang, '条', 'tasks')}` : say(lang, '未选评测集', 'No suite')}
-          </span>
+          {suite ? (
+            <span className="meta-pill">
+              {`${suite.suite.id} · ${suiteTotal} ${say(lang, '条', 'tasks')}`}
+            </span>
+          ) : presets.length > 0 ? (
+            <button
+              type="button"
+              className="opt-preset-btn"
+              disabled={loadingPreset || busy}
+              onClick={() => void importPresetSuite(presets[0])}
+            >
+              <Icon name="download" size={12} />
+              <span>{loadingPreset ? say(lang, '载入中…', 'Loading…') : say(lang, '载入预置评测集', 'Load preset suite')}</span>
+            </button>
+          ) : (
+            <span className="meta-pill">{say(lang, '未选评测集', 'No suite')}</span>
+          )}
         </div>
 
         <div className="strat-group" role="group" aria-label={say(lang, '推荐策略', 'Recommended strategies')}>
@@ -754,17 +897,26 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
 
               {!guided && (
                 <div className="resource-choices">
-                  {Object.keys(doc.spec.resources).filter(name => !targetPath || available.includes(name)).map(name => (
-                    <label className="check" key={name}>
-                      <input
-                        type="checkbox"
-                        disabled={!available.includes(name)}
-                        checked={allowed.includes(name)}
-                        onChange={e => setAllowed(e.target.checked ? [...allowed, name] : allowed.filter(x => x !== name))}
-                      />
-                      <span>{name}<small>{doc.spec.resources[name].role}</small></span>
-                    </label>
-                  ))}
+                  {Object.keys(doc.spec.resources)
+                    .filter(name => (!targetPath ? true : nodeResources.includes(name)))
+                    .map(name => (
+                      <label className="check" key={name}>
+                        <input
+                          type="checkbox"
+                          disabled={!available.includes(name)}
+                          checked={allowed.includes(name)}
+                          onChange={e => setAllowed(e.target.checked ? [...allowed, name] : allowed.filter(x => x !== name))}
+                        />
+                        <span>{name}<small>{doc.spec.resources[name].role}</small></span>
+                      </label>
+                    ))}
+                  {targetPath && nodeResources.length === 0 && (
+                    <p className="hint">
+                      {module === 'prompt' && typeof targetNode?.instructions === 'string'
+                        ? say(lang, '该节点使用内联提示词，可直接优化。', 'Uses inline prompt; ready to optimize.')
+                        : say(lang, '该节点在此模块下暂无可编辑资源。', 'No editable resources bound to this node for this module.')}
+                    </p>
+                  )}
                 </div>
               )}
             </article>
@@ -782,17 +934,70 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                 {suite && <span className="meta-chip">{suiteTotal} {say(lang, '条任务', 'tasks')}</span>}
               </div>
 
+              {presets.length > 0 && (
+                <div className="opt-preset-strip">
+                  {presets.map(preset => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="opt-preset-btn"
+                      disabled={loadingPreset || busy}
+                      title={preset.description || preset.id}
+                      onClick={() => void importPresetSuite(preset)}
+                    >
+                      <Icon name="download" size={12} />
+                      <span>
+                        {say(lang, `载入预置：${preset.id}`, `Load preset: ${preset.id}`)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {suiteTargetNode(suite?.suite.metric) && (
+                <p className="hint opt-scope-note">
+                  {say(
+                    lang,
+                    `当前评测集仅评估上游节点 ${suiteTargetNode(suite?.suite.metric)}（自动跳过下游写工具）`,
+                    `Evaluates upstream node ${suiteTargetNode(suite?.suite.metric)} only (skips downstream write tools).`
+                  )}
+                </p>
+              )}
+
               <details open={!suites.length}>
                 <summary>{say(lang, '从任务输入创建 · LLM 评委', 'Create from task inputs · LLM judge')}</summary>
                 <div className="evolution-fields">
                   <label>{say(lang, '名称', 'Name')}<input aria-label="Task suite name" value={suiteName} onChange={e => setSuiteName(e.target.value)} /></label>
                   <label>{say(lang, '评委输出上限', 'Judge output token limit')}<input aria-label="Judge output token limit" type="number" min={128} max={8192} value={judgeTokens} onChange={e => setJudgeTokens(Number(e.target.value))} /></label>
                 </div>
+                {targetPath && /^\/graph\/nodes\/[^/]+$/.test(targetPath) && (
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={scopeInputsToNode}
+                      onChange={e => setScopeInputsToNode(e.target.checked)}
+                    />
+                    {say(
+                      lang,
+                      `仅评估当前节点 ${targetPath.split('/').pop()}（跳过下游写工具）`,
+                      `Evaluate ${targetPath.split('/').pop()} only (skip downstream write tools)`
+                    )}
+                  </label>
+                )}
                 <label>{say(lang, '任务输入 JSON（至少 4 条）', 'Task inputs JSON')}<textarea aria-label="Task inputs JSON" value={taskInputs} onChange={e => setTaskInputs(e.target.value)} /></label>
                 <label>{say(lang, '评分标准（可选）', 'Rubric (optional)')}<textarea aria-label="Judge rubric" value={rubric} onChange={e => setRubric(e.target.value)} placeholder={say(lang, '任务完成度、约束遵守与可用性', 'Task completion, constraints and usability')} /></label>
                 <button onClick={async () => {
                   try {
-                    const response = await (await api(base + '/suites/from-inputs', post({ inputs: JSON.parse(taskInputs), name: suiteName, rubric, judge_max_output_tokens: judgeTokens }))).json();
+                    const topNode = scopeInputsToNode && targetPath && /^\/graph\/nodes\/[^/]+$/.test(targetPath)
+                      ? `graph/${targetPath.split('/').pop()}`
+                      : undefined;
+                    const response = await (await api(base + '/suites/from-inputs', post({
+                      inputs: JSON.parse(taskInputs),
+                      name: suiteName,
+                      rubric,
+                      judge_max_output_tokens: judgeTokens,
+                      ...(topNode ? { target_node: topNode } : {}),
+                    }))).json();
                     setSuiteId(response.suite_id);
                     await refresh();
                   } catch (e) { onError(e); }
@@ -836,7 +1041,11 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                   {say(lang, '提出改动的模型', 'Evolution model')}
                   <select aria-label="Evolution proposer" value={proposer} onChange={e => setProposer(e.target.value)}>
                     <option value="">{say(lang, '使用应用默认模型', 'Application default')}</option>
-                    {Object.entries(doc.spec.models).map(([name, m]) => <option key={name} value={name}>{name} · {m.binding}</option>)}
+                    {proposerBindings.map(({ binding, aliases }) => (
+                      <option key={binding} value={binding}>
+                        {aliases.length === 1 && aliases[0] === binding ? binding : `${binding} (${aliases.join(', ')})`}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label>{say(lang, '最多轮次', 'Maximum rounds')}<input aria-label="Search rounds" type="number" min={1} max={100} value={rounds} onChange={e => setRounds(Number(e.target.value))} /></label>
@@ -980,15 +1189,38 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                   <>
                     <ScoreTrajectoryChart study={selected} studies={studies} lang={lang} />
                     <div className="opt-split-bar">
-                      <span className={`gate-pill${selected.result.gate.passed ? ' is-passed' : ''}`}>
-                        <span className={`step-dot ${selected.result.gate.passed ? 'step-succeeded' : 'step-waiting_input'}`} />
-                        {selected.result.gate.passed ? say(lang, '验证通过', 'Validation passed') : say(lang, '验证未通过', 'Validation not passed')}
-                      </span>
+                      {isBudgetExhausted && isUnchanged ? (
+                        <span className="gate-pill is-warn">
+                          <span className="step-dot step-waiting_input" />
+                          {say(lang, '预算耗尽 · 未找到更优候选', 'Budget exhausted · baseline retained')}
+                        </span>
+                      ) : isUnchanged ? (
+                        <span className="gate-pill is-neutral">
+                          <span className="step-dot step-skipped" />
+                          {say(lang, '未找到更优候选 · 保留基线', 'No better candidate · baseline retained')}
+                        </span>
+                      ) : isTied ? (
+                        <span className="gate-pill is-neutral">
+                          <span className="step-dot step-skipped" />
+                          {say(lang, '得分持平 · 无需采纳', 'Score tied · no gain')}
+                        </span>
+                      ) : (
+                        <span className={`gate-pill${selected.result.gate.passed ? ' is-passed' : ' is-warn'}`}>
+                          <span className={`step-dot ${selected.result.gate.passed ? 'step-succeeded' : 'step-waiting_input'}`} />
+                          {selected.result.gate.passed ? say(lang, '验证通过', 'Validation passed') : say(lang, '验证未通过', 'Validation not passed')}
+                        </span>
+                      )}
+                      {isBudgetExhausted && !isUnchanged && (
+                        <span className="meta-pill opt-budget-warn">
+                          {say(lang, '搜索预算已用尽', 'Search budget exhausted')}
+                        </span>
+                      )}
                       {selected.result.method.stop_reason && (
                         <span className="meta-pill">
                           {({
                             target_score: say(lang, '已达目标分数', 'Target score reached'),
                             patience: say(lang, '已达早停轮次', 'Patience reached'),
+                            no_improvement: say(lang, '无进一步提升', 'No further improvement'),
                           })[selected.result.method.stop_reason] ?? selected.result.method.stop_reason}
                         </span>
                       )}
@@ -998,6 +1230,15 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                         </span>
                       ))}
                     </div>
+                    {isBudgetExhausted && (
+                      <p className="hint opt-gate-reason">
+                        {say(
+                          lang,
+                          '搜索在达到模型调用或评测上限前提前停止，可在“配置 → 预算与采纳条件”调高上限后重试。',
+                          'Search stopped early after reaching the model call or evaluation cap. Raise the budget in Configure and retry.'
+                        )}
+                      </p>
+                    )}
                     {!selected.result.gate.passed && selected.result.gate.reasons?.length > 0 && (
                       <p className="hint opt-gate-reason">{selected.result.gate.reasons.join(' · ')}</p>
                     )}
@@ -1149,13 +1390,22 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                       <span>{selected.usage.evaluations ?? 0} {say(lang, '次评测', 'evals')}</span>
                     </div>
                     <div className="opt-adopt-actions">
-                      {release.version_id === selected.result.selected_version ? (
+                      {isAdoptedActive ? (
                         <span className="adopted-badge"><Icon name="checkCircle" size={14} />{say(lang, '当前线上版本', 'Active release')}</span>
                       ) : (
                         <button
                           type="button"
                           className="primary"
-                          disabled={adopting || !selected.result.gate.passed}
+                          disabled={adopting || !canAdopt}
+                          title={
+                            isBudgetExhausted && isUnchanged
+                              ? say(lang, '预算耗尽且未找到更优候选', 'Budget exhausted without a better candidate')
+                              : isUnchanged
+                                ? say(lang, '未找到更优候选，已保留基线版本', 'No better candidate found; baseline retained')
+                                : isTied
+                                  ? say(lang, '得分与基线持平，无需采纳', 'Score tied with baseline')
+                                  : undefined
+                          }
                           onClick={() => adoptSelected(selected)}
                         >
                           <Icon name="checkCircle" size={14} />
@@ -1165,7 +1415,35 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
                     </div>
                   </div>
                 )}
-                {adoptNotice && <p className="knowledge-notice opt-adopt-notice">{adoptNotice}</p>}
+                {selected.result && (isAdoptedActive || adoptNotice) && (
+                  <div className="opt-post-adopt-bar" role="status">
+                    <span className="opt-post-adopt-text">
+                      <Icon name="checkCircle" size={14} />
+                      {adoptNotice || say(lang, '该版本已生效为当前发布版本，可直接运行或导出。', 'This version is live as the active release. Run or export it directly.')}
+                    </span>
+                    <div className="opt-post-adopt-btns">
+                      {onRunRelease && (
+                        <button
+                          type="button"
+                          className="primary"
+                          onClick={() => onRunRelease(selected.result!.selected_version)}
+                        >
+                          <Icon name="play" size={12} />
+                          {say(lang, '用已采纳版本运行', 'Run active release')}
+                        </button>
+                      )}
+                      {onExportRelease && (
+                        <button
+                          type="button"
+                          onClick={() => onExportRelease(selected.result!.selected_version)}
+                        >
+                          <Icon name="download" size={12} />
+                          {say(lang, '导出已采纳版本', 'Export release')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </article>
 
               {selected.result && (
@@ -1184,6 +1462,19 @@ export function ImprovePanel({ doc, api, lang, onError, dirty, initialTarget, in
             <h3>{say(lang, '准备开始单节点自进化', 'Ready to optimize')}</h3>
             <p>{say(lang, '选择要优化的节点与评测集，对比验证得分曲线与提示词红绿改动后再采纳版本。', 'Choose a target node and evaluation suite, inspect score trajectories and line-by-line diffs, then adopt the verified candidate.')}</p>
             <div className="opt-empty-actions">
+              {presets.length > 0 && !suites.length && (
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={loadingPreset || busy}
+                  onClick={() => void importPresetSuite(presets[0])}
+                >
+                  <Icon name="download" size={13} />
+                  {loadingPreset
+                    ? say(lang, '载入中…', 'Loading…')
+                    : say(lang, `一键载入预置评测集（${presets[0].id}）`, `Load preset suite (${presets[0].id})`)}
+                </button>
+              )}
               <button type="button" onClick={() => setConfigOpen(true)}>
                 <Icon name="settings" size={13} />
                 {say(lang, '配置目标与评测集', 'Configure target & suite')}

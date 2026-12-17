@@ -19,6 +19,7 @@ from evosprig.plugins.sqlite_journal import SQLiteJournal
 from .budget import BudgetedProvider
 from .environment import EnvironmentConfig, LocalEnvironment, approval_response
 from .scoring import ScoringEngine
+from .slice import slice_version_for_metric
 
 
 class Evaluator:
@@ -59,10 +60,11 @@ class Evaluator:
         remaining = max(
             0.01, self.meter.limits.max_seconds - self.meter.snapshot()["elapsed_seconds"]
         )
+        exec_version = slice_version_for_metric(version, metric)
         try:
             async with asyncio.timeout(remaining):
                 tools = await self.environment.prepare(scope, sample, tools)
-                for binding in version.spec.tools.values():
+                for binding in exec_version.spec.tools.values():
                     tool = tools.resolve(binding.plugin, binding.version)
                     if (tool.side_effect != "read_only" and not self.environment.allow_writes) or (
                         hasattr(self.environment, "permits") and not self.environment.permits(tool)
@@ -76,7 +78,7 @@ class Evaluator:
                     journal=self.journal,
                     allow_writes=self.environment.allow_writes,
                 )
-                result = await runtime.run(version, sample.input, run_id=run_id, scope=scope)
+                result = await runtime.run(exec_version, sample.input, run_id=run_id, scope=scope)
                 for _ in range(self.environment_config.max_resumes):
                     if result.status not in {"waiting_input", "waiting_external"}:
                         break

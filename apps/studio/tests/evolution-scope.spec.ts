@@ -4,7 +4,7 @@ import { openImproveConfig, openView } from './studio-nav';
 test('configure a node prompt, proposer, goal and budget across screen sizes',async({page,request},info)=>{
  const id='scoped-support-'+Date.now().toString(36);
  const node={type:'agent',model:'main',instructions:{resource:'shared'},inputs:{question:{ref:'input.question'}},output_schema:{},harness:{max_tool_rounds:4}};
- const spec={spec_version:'0.3',id,input_schema:{type:'object'},output_schema:{},models:{main:{binding:'main',requires:['text']},optimizer:{binding:'main',requires:['text']}},tools:{},resources:{shared:{path:'prompts/shared.md',role:'prompt'}},graph:{entry:'reply',nodes:{reply:node,review:{...node}},edges:[{source:'reply',target:'review'}],output:{answer:{ref:'nodes.reply.output.text'}}}};
+ const spec={spec_version:'0.3',id,input_schema:{type:'object'},output_schema:{},models:{main:{binding:'main',requires:['text']},optimizer:{binding:'optimizer',requires:['text']}},tools:{},resources:{shared:{path:'prompts/shared.md',role:'prompt'}},graph:{entry:'reply',nodes:{reply:node,review:{...node}},edges:[{source:'reply',target:'review'}],output:{answer:{ref:'nodes.reply.output.text'}}}};
  expect((await request.post('/api/projects',{data:{spec,resources:{shared:'Answer customer questions using the supplied policy.'}}})).status()).toBe(201);
  expect((await request.post(`/api/projects/${id}/suites/from-inputs`,{data:{name:'support-requests',inputs:[{question:'refund'},{question:'delivery'},{question:'warranty'},{question:'invoice'},{question:'exchange'},{question:'account'}]}})).status()).toBe(201);
  await page.goto('/');await page.locator(`.project[title="${id}"]`).click();

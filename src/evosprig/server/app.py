@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import math
 import re
 import secrets
 import shutil
@@ -15,7 +16,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError as SchemaValidationError
@@ -48,6 +49,21 @@ _JSON_BASE64_FIELD = re.compile(
 )
 
 
+_MEDIA_NAME = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+_MEDIA_TYPES = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+}
+
+
 def _sanitize_trace_value(value: Any, *, max_chars: int = 2400, max_depth: int = 6) -> Any:
     if max_depth <= 0:
         return "[truncated: max depth]"
@@ -78,6 +94,19 @@ def _sanitize_trace_value(value: Any, *, max_chars: int = 2400, max_depth: int =
                 result[key] = _sanitize_trace_value(item, max_chars=max_chars, max_depth=max_depth - 1)
         return result
     return value
+
+
+def _extract_step_signal(output: Any) -> dict[str, Any] | None:
+    if not isinstance(output, dict):
+        return None
+    signal: dict[str, Any] = {}
+    score = output.get("score")
+    if isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score):
+        signal["score"] = round(float(score), 2)
+    accepted = output.get("accepted")
+    if isinstance(accepted, bool):
+        signal["accepted"] = accepted
+    return signal or None
 
 
 def _event_duration_seconds(events: list[dict[str, Any]]) -> float | None:
@@ -518,6 +547,11 @@ def create_app(
         }:
             raise KeyError("run not found")
         checkpoint = record["checkpoint"]
+        step_signals = {
+            nid: sig
+            for nid, slot in checkpoint.get("nodes", {}).items()
+            if isinstance(slot, dict) and (sig := _extract_step_signal(slot.get("output")))
+        }
         return {
             "run_id": run_id,
             "project_id": record["scope"]["project"],
@@ -531,6 +565,7 @@ def create_app(
             "duration_seconds": checkpoint["active_seconds"],
             "events": journal.events(run_id, after=max(0, after)),
             "cancel_requested": record["cancel_requested"],
+            "step_signals": step_signals,
         }
 
     @app.get("/api/runs/{run_id}/nodes/{node_path:path}")
@@ -600,6 +635,11 @@ def create_app(
                 "name": cid.rsplit("/", 1)[-1],
                 "status": cp_nodes.get(cid, {}).get("status", "unknown"),
                 "duration_seconds": _event_duration_seconds(child_events_map.get(cid, [])),
+                **(
+                    {"signal": sig}
+                    if (sig := _extract_step_signal(cp_nodes.get(cid, {}).get("output")))
+                    else {}
+                ),
             }
             for cid in child_order[:60]
         ]
@@ -641,6 +681,25 @@ def create_app(
             run_record(record["run_id"])
             for record in journal.list(current_principal.get().scope(project_id))
         ]
+
+    @app.get("/api/projects/{project_id}/media/{filename}")
+    async def project_media(project_id: str, filename: str):
+        store.get(project_id, identity=current_principal.get().key)
+        if not _MEDIA_NAME.fullmatch(filename) or filename in {".", ".."}:
+            raise HTTPException(404, "media asset not found")
+        suffix = Path(filename).suffix.lower()
+        media_type = _MEDIA_TYPES.get(suffix)
+        if not media_type:
+            raise HTTPException(404, "unsupported media asset")
+        media_root = (workspace / "media" / project_id).resolve()
+        candidate = (media_root / filename).resolve()
+        if candidate.parent != media_root or not candidate.is_file():
+            raise HTTPException(404, "media asset not found")
+        return FileResponse(
+            candidate,
+            media_type=media_type,
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
 
     def debug_context(project_id, body):
         from evosprig.core.debug import plan_debug, saved_debug_context

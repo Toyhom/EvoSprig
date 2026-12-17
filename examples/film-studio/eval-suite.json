@@ -1,0 +1,153 @@
+{
+  "id": "director-storyboard-checks",
+  "description": "Multi-dimensional node-scoped evaluation suite for the upstream Director role: enforces shot structure & count, duration alignment, required landmark coverage, safe-zone HUD policy, and camera continuity without triggering downstream render tools.",
+  "metric": {
+    "kind": "composite",
+    "components": [
+      {
+        "kind": "json_schema",
+        "target": "node",
+        "node": "graph/director",
+        "output_path": "",
+        "weight": 0.35,
+        "required": true,
+        "threshold": 1.0,
+        "schema": {
+          "type": "object",
+          "required": ["title", "primary_landmark", "total_duration_seconds", "hud_policy", "shots"],
+          "properties": {
+            "title": { "type": "string", "minLength": 4 },
+            "primary_landmark": { "type": "string", "minLength": 2 },
+            "total_duration_seconds": { "type": "number", "minimum": 40, "maximum": 85 },
+            "hud_policy": { "type": "string", "minLength": 12 },
+            "shots": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "required": ["id", "act", "duration_seconds", "camera", "subject", "lighting", "caption", "checks"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 3 },
+                  "act": { "type": "string", "minLength": 3 },
+                  "duration_seconds": { "type": "number", "minimum": 6, "maximum": 25 },
+                  "camera": { "type": "string", "minLength": 12 },
+                  "subject": { "type": "string", "minLength": 4 },
+                  "lighting": { "type": "string", "minLength": 4 },
+                  "caption": { "type": "string", "minLength": 2, "maxLength": 18 },
+                  "checks": { "type": "array", "minItems": 2, "items": { "type": "string", "minLength": 4 } }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "kind": "contains",
+        "target": "node",
+        "node": "graph/director",
+        "output_path": "hud_policy",
+        "reference_path": "hud_keyword",
+        "normalize_text": true,
+        "weight": 0.2
+      },
+      {
+        "kind": "contains",
+        "target": "node",
+        "node": "graph/director",
+        "output_path": "primary_landmark",
+        "reference_path": "required_landmark",
+        "normalize_text": true,
+        "weight": 0.2
+      },
+      {
+        "kind": "llm_judge",
+        "target": "node",
+        "node": "graph/director",
+        "output_path": "",
+        "weight": 0.25,
+        "rubric": "Evaluate the Director storyboard strictly against the brief: (1) sum of shot durations matches requested duration_seconds within +-5s; (2) camera trajectories connect landmarks smoothly without abrupt jump cuts; (3) every shot includes verifiable geometric/framing checks for 3D staging and review; (4) HUD policy enforces bottom-left safe-zone margin >= 6% and concise captions <= 16 chars."
+      }
+    ]
+  },
+  "search": [
+    {
+      "id": "search-campus-walkthrough",
+      "input": {
+        "brief": "制作 60 秒大学城科研园区三维航拍与建筑展示短片，重点突出主楼地标与跨河图书馆。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "主楼"
+      }
+    },
+    {
+      "id": "search-bridge-span",
+      "input": {
+        "brief": "制作 45 秒跨河桁架连廊与滨水步道的昼夜光影切换短片。",
+        "duration_seconds": 45,
+        "style": "architectural-walkthrough"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "连廊"
+      }
+    }
+  ],
+  "selection": [
+    {
+      "id": "select-lab-tower",
+      "input": {
+        "brief": "以建筑结构拆解视角制作 60 秒短片，呈现 21 层实验主楼的立面比例与屋顶轮廓。",
+        "duration_seconds": 60,
+        "style": "architectural-breakdown"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "实验主楼"
+      }
+    }
+  ],
+  "release": [
+    {
+      "id": "release-waterfront-park",
+      "input": {
+        "brief": "为一个滨水科研园区制作 60 秒三维漫游与建筑结构展示短片，突出主楼地标、跨河连廊与昼夜光影变化。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "主楼"
+      }
+    },
+    {
+      "id": "release-multi-campus",
+      "input": {
+        "brief": "制作 75 秒三校同框俯瞰与沿河走廊连续运镜短片，突出建筑地标标注与比例校验。",
+        "duration_seconds": 75,
+        "style": "architectural-walkthrough"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "三校"
+      }
+    }
+  ],
+  "test": [
+    {
+      "id": "test-night-skyline",
+      "input": {
+        "brief": "制作 60 秒从黄昏过渡到夜景灯光的三维城市科研轴线漫游短片。",
+        "duration_seconds": 60,
+        "style": "architectural-walkthrough"
+      },
+      "expected": {
+        "hud_keyword": "safe-zone",
+        "required_landmark": "科研轴线"
+      }
+    }
+  ]
+}

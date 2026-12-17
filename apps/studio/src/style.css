@@ -298,6 +298,25 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   opacity: 0.62;
   border-style: dashed;
 }
+.node-status-group {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.node-iter-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: var(--font-code);
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
 .node-run-pill {
   flex-shrink: 0;
   display: inline-flex;
@@ -563,7 +582,7 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .status-succeeded, .status-completed { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
 .status-failed, .status-canceled { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
 .status-running, .status-queued { background: var(--surface); color: var(--ink); border-color: var(--border-strong); }
-.status-waiting_input, .status-waiting_external { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.status-waiting_input, .status-waiting_external, .status-budget_exhausted { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 
 .empty { flex: 1; min-height: 500px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px; color: var(--muted); text-align: center; }
 .empty h2 { color: var(--ink); font-size: 18px; margin: 8px 0; }

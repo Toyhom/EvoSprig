@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from './studio-ui';
+import { HumanResponse } from './human-response';
+import { OutputMediaStage, mediaAssets } from './media-preview';
 import { OutputRenderer } from './output-renderer';
 import { executionSteps, type DebugTarget } from './run-steps';
-import type { Api, Lang, NodeExecutionDetail, NodeSpec, Run } from './types';
+import type { Api, Lang, NodeExecutionDetail, NodeSpec, Run, StepSignal } from './types';
 
 const say = (lang: Lang, zh: string, en: string) => (lang === 'zh' ? zh : en);
 
@@ -84,6 +86,23 @@ function eventSummary(type: string, data: Record<string, unknown> | undefined, l
   return '';
 }
 
+function formatSignalLabel(signal: StepSignal, lang: Lang): string {
+  const scoreText = typeof signal.score === 'number' ? signal.score.toFixed(2) : '';
+  if (signal.accepted === true) {
+    return scoreText ? `${scoreText} · ${say(lang, '通过', 'Pass')}` : say(lang, '通过', 'Pass');
+  }
+  if (signal.accepted === false) {
+    return scoreText ? `${scoreText} · ${say(lang, '返工', 'Revise')}` : say(lang, '返工', 'Revise');
+  }
+  return scoreText;
+}
+
+function signalTone(signal: StepSignal): string {
+  if (signal.accepted === true) return ' is-pass';
+  if (signal.accepted === false) return ' is-revise';
+  return '';
+}
+
 function formatTraceContent(content: unknown): string {
   if (content === null || content === undefined) return '';
   if (typeof content === 'string') return content;
@@ -108,6 +127,7 @@ type NodeInspectorRunProps = {
   onRun: () => void;
   onDebug: (target: DebugTarget) => void;
   onImprove: (nodeId: string) => void;
+  onRespond?: (path: string, response: unknown) => Promise<void>;
 };
 
 export function NodeInspectorRun({
@@ -128,6 +148,7 @@ export function NodeInspectorRun({
   onRun,
   onDebug,
   onImprove,
+  onRespond,
 }: NodeInspectorRunProps) {
   const [scope, setScope] = useState<'run' | 'node'>(() => (selectedNodeId ? 'node' : 'run'));
   const [subTab, setSubTab] = useState<'input' | 'process' | 'output'>('output');
@@ -271,6 +292,51 @@ export function NodeInspectorRun({
         </button>
       </div>
 
+      {/* Inline Human Approval Card when paused at a human gate */}
+      {run.status === 'waiting_input' && onRespond && run.waiting?.some(w => w.kind === 'human') && (
+        <div className="dbg-approval-stack" aria-label={say(lang, '人工审批', 'Human approval')}>
+          {run.waiting.filter(w => w.kind === 'human').map(wait => {
+            const waitInput = wait.input && typeof wait.input === 'object' ? wait.input as Record<string, unknown> : null;
+            const waitHasMedia = mediaAssets(wait.input).length > 0;
+            const waitReview = typeof waitInput?.review === 'string' ? waitInput.review : '';
+            const waitScore = typeof waitInput?.score === 'number' ? waitInput.score : null;
+            const waitAccepted = typeof waitInput?.accepted === 'boolean'
+              ? waitInput.accepted
+              : (waitScore !== null ? waitScore >= 0.85 : true);
+            const schemaTitle = typeof (wait.schema as { title?: unknown } | undefined)?.title === 'string'
+              ? String((wait.schema as { title: string }).title)
+              : '';
+            return (
+              <section key={run.run_id + ':' + wait.path} className="dbg-approval-card">
+                <div className="dbg-approval-head" title={wait.path}>
+                  <span className="step-dot step-waiting_input" aria-hidden="true" />
+                  <strong>{schemaTitle || say(lang, '等待人工确认', 'Approval required')}</strong>
+                  {!schemaTitle && <span className="dbg-approval-path">{formatStepPath(wait.path, lang)}</span>}
+                </div>
+                {waitHasMedia && <OutputMediaStage value={wait.input} lang={lang} />}
+                {(waitScore !== null || waitReview) && (
+                  <p className="dbg-approval-note">
+                    {waitScore !== null && (
+                      <span className={`dbg-signal-pill ${waitAccepted ? 'is-pass' : 'is-revise'}`}>
+                        {waitScore.toFixed(2)}
+                      </span>
+                    )}
+                    {waitReview && <span>{waitReview}</span>}
+                  </p>
+                )}
+                <div className="dbg-approval-form">
+                  <HumanResponse
+                    wait={wait}
+                    lang={lang}
+                    onSubmit={response => onRespond(wait.path, response)}
+                  />
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
       {/* Scope Switcher: Whole Run vs Selected Node */}
       <div className="dbg-scope-switch" role="tablist" aria-label={say(lang, '检视范围', 'Inspection scope')}>
         <button
@@ -355,6 +421,8 @@ export function NodeInspectorRun({
                 {steps.map(step => {
                   const dur = stepDurationSeconds(step.started, step.finished);
                   const isCurrent = effectiveStepId === step.id;
+                  const signal = run.step_signals?.[step.id];
+                  const sigLabel = signal ? formatSignalLabel(signal, lang) : '';
                   return (
                     <button
                       type="button"
@@ -369,7 +437,11 @@ export function NodeInspectorRun({
                     >
                       <span className={`step-dot step-${step.status}`} aria-hidden="true" />
                       <span className="dbg-tl-name">{formatStepPath(step.id, lang)}</span>
-                      <span className="dbg-tl-status">{statusText(step.status, lang)}</span>
+                      {sigLabel ? (
+                        <span className={`dbg-signal-pill${signalTone(signal!)}`}>{sigLabel}</span>
+                      ) : (
+                        <span className="dbg-tl-status">{statusText(step.status, lang)}</span>
+                      )}
                       {dur !== undefined && <span className="dbg-tl-dur">{formatDuration(dur)}</span>}
                       <Icon name="arrow" size={12} />
                     </button>
@@ -487,19 +559,26 @@ export function NodeInspectorRun({
                     {say(lang, `包含 ${detail.children.length} 个子步骤`, `${detail.children.length} nested steps`)}
                   </span>
                   <div className="dbg-children-list">
-                    {detail.children.map(child => (
-                      <button
-                        type="button"
-                        key={child.node_id}
-                        className="dbg-child-chip"
-                        onClick={() => setChildTarget(child.node_id)}
-                        title={child.node_id}
-                      >
-                        <span className={`step-dot step-${child.status}`} />
-                        <span>{formatStepPath(child.node_id, lang)}</span>
-                        {child.duration_seconds != null && <small>{formatDuration(child.duration_seconds)}</small>}
-                      </button>
-                    ))}
+                    {detail.children.map(child => {
+                      const childSignal = child.signal ?? run.step_signals?.[child.node_id];
+                      const childSigLabel = childSignal ? formatSignalLabel(childSignal, lang) : '';
+                      return (
+                        <button
+                          type="button"
+                          key={child.node_id}
+                          className="dbg-child-chip"
+                          onClick={() => setChildTarget(child.node_id)}
+                          title={child.node_id}
+                        >
+                          <span className={`step-dot step-${child.status}`} />
+                          <span>{formatStepPath(child.node_id, lang)}</span>
+                          {childSigLabel && (
+                            <span className={`dbg-signal-pill${signalTone(childSignal!)}`}>{childSigLabel}</span>
+                          )}
+                          {child.duration_seconds != null && <small>{formatDuration(child.duration_seconds)}</small>}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
