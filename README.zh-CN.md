@@ -20,48 +20,43 @@
 
 ## News · 项目动态
 
-- **2026-11-06** · **[桌面客户端与开发工作台更新](docs/zh-CN/desktop.md)**：支持 Windows、macOS、Linux；加入节点/模块级自进化、可持续更新的 RAG 知识库与共享记忆，并提供三期[动手开发教程](docs/zh-CN/tutorials/README.md)。
+- **2026-11-06** · **[桌面客户端与开发工作台更新](docs/zh-CN/desktop.md)** — 支持 Windows、macOS、Linux；加入节点/模块级自进化、可持续更新的 RAG 知识库与共享记忆，并提供三期[动手开发教程](docs/zh-CN/tutorials/README.md)。
 - **2026-11-04** · **[ComfyUI 工作流](docs/zh-CN/comfyui.md)** — 导入工作流 JSON，在画布中编辑、调试工具节点，再导出到 ComfyUI。
-- **2026-11-04** · **[Episode Studio](examples/episode-studio/README.zh-CN.md)**：把小说或一句创意拍成动画，智能体团队负责剧本、固定角色、逐镜制作和自动检查。
-- **2026-11-02** · EvoSprig 初版开源：自进化智能体共性开发平台，支持代码与画布开发、任务评估和持续改进。
+- **2026-11-04** · **[Episode Studio](examples/episode-studio/README.zh-CN.md)** — 把小说或一句创意拍成动画，智能体团队负责剧本、固定角色、逐镜制作和自动检查。
+- **2026-11-02** · EvoSprig 初版开源 — 支持代码与画布开发、任务评估和持续改进。
 
-使用 Python 或可视化画布开发智能体，再用自己的任务推动智能体持续改进。EvoSprig 将多智能体、工具、持久记忆与**可控自进化（Self-improvement / RSI）**连接起来：生成候选、运行评测、比较结果、启用版本，最后导出独立应用。
+使用 Python 或可视化画布开发智能体，再用自己的任务推动智能体持续改进。EvoSprig 将多智能体、工具、持久记忆与 **可控自进化（Self-improvement / RSI）** 连接起来。你可以生成候选版本、运行评测、比较结果，再启用选定版本并导出独立应用。
 
 [![观看 EvoSprig 宣传片：应用、可视化开发与自进化](docs/assets/evosprig-demo-zh.jpg)](https://cdn.jsdelivr.net/gh/Toyhom/EvoSprig@ef7513c90ef7bb54892f6e8bbfd7bee2e830447d/docs/assets/evosprig-demo-zh.mp4)
 
 [English narration](https://cdn.jsdelivr.net/gh/Toyhom/EvoSprig@ef7513c90ef7bb54892f6e8bbfd7bee2e830447d/docs/assets/evosprig-demo.mp4) · [中文配音](https://cdn.jsdelivr.net/gh/Toyhom/EvoSprig@ef7513c90ef7bb54892f6e8bbfd7bee2e830447d/docs/assets/evosprig-demo-zh.mp4)
 
-
 ## 你可以开发什么？
-
-### Episode Studio：把故事拍成动画
-
-[![Episode Studio：带对白的动画片段](examples/episode-studio/assets/chapter-two.jpg)](examples/episode-studio/)
-
-输入一段小说或一句想法，制作团队自动选风格、写剧本、设计角色与声音，再逐镜头导演、生成和检查。
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="examples/video-studio/"><img src="examples/video-studio/assets/gallery.png" alt="VideoClaw (EvoSprig)" width="100%" /></a><br><b><a href="examples/video-studio/">VideoClaw (EvoSprig)</a></b><br>从一句故事到一部短片。<br><sub>原项目：<a href="https://github.com/HITsz-TMG/VideoClaw">VideoClaw</a></sub></td>
-<td width="50%" valign="top"><a href="examples/cowork/"><img src="examples/cowork/assets/workspace.png" alt="CoworkOS (EvoSprig)" width="100%" /></a><br><b><a href="examples/cowork/">CoworkOS (EvoSprig)</a></b><br>与专家团队一起完成项目。<br><sub>原项目：<a href="https://github.com/RUC-NLPIR/CoworkOS">CoworkOS</a></sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/rai-manipulation/"><img src="examples/rai-manipulation/assets/sorting.webp" alt="RAI manipulation (EvoSprig)" width="100%" /></a><br><b><a href="examples/rai-manipulation/">RAI manipulation (EvoSprig)</a></b><br>看见场景，操纵机械臂，检查结果。<br><sub>原项目：<a href="https://github.com/RobotecAI/rai">RAI</a></sub></td>
-<td width="50%" valign="top"><a href="examples/industry-environment-builder/"><img src="examples/industry-environment-builder/assets/overview.svg" alt="行业环境构造" width="100%" /></a><br><b><a href="examples/industry-environment-builder/">行业环境构造</a></b><br>构造业务世界，让行业智能体在其中学习。<br><sub><a href="docs/industry-environments.md">行业环境指南</a></sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/comic-studio/README.zh-CN.md"><img src="examples/comic-studio/assets/page.jpg" alt="漫画工坊：雨中的蓝伞四格漫画成品" width="100%" /></a><br><b><a href="examples/comic-studio/README.zh-CN.md">漫画工坊</a></b><br>一句故事画成漫画，共用人设，逐格检查与重画。<br><sub><a href="docs/zh-CN/tutorials/comic-studio.md">十分钟跟着做</a></sub></td>
-<td width="50%" valign="top"><a href="examples/office-deliverables/README.zh-CN.md"><img src="examples/office-deliverables/assets/result.png" alt="办公交付助手：实际生成的季度销售简报" width="100%" /></a><br><b><a href="examples/office-deliverables/README.zh-CN.md">办公交付助手</a></b><br>给一张表，交付可编辑的 Excel、报告和 PPT。</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/circuit-lab/README.zh-CN.md"><img src="examples/circuit-lab/assets/rc.svg" alt="电路实验室：实际仿真的 RC 滤波器波形与截止频率" width="100%" /></a><br><b><a href="examples/circuit-lab/README.zh-CN.md">电路实验室</a></b><br>描述电路需求，生成网表，运行仿真，再检查指标。</td>
-<td width="50%" valign="top"><a href="examples/trade-followup/README.zh-CN.md"><img src="examples/trade-followup/assets/result.png" alt="外贸跟进助手：客户回复草稿与下一步建议" width="100%" /></a><br><b><a href="examples/trade-followup/README.zh-CN.md">外贸跟进助手</a></b><br>结合客户往来和产品资料，写出有针对性的回复。</td>
+<td width="50%" valign="top">
+<a href="examples/episode-studio/"><img src="examples/episode-studio/assets/chapter-two.jpg" alt="Episode Studio 制作的带对白动画" width="100%" /></a><br>
+<b><a href="examples/episode-studio/README.zh-CN.md">Episode Studio · 动画剧集工作室</a></b><br>
+把一章小说拍成动画。智能体团队编写剧本、设计角色和配音，逐镜检查画面衔接并自动重拍。
+</td>
+<td width="50%" valign="top">
+<a href="examples/film-studio/"><img src="examples/film-studio/assets/poster.png" alt="Film Studio 审核通过的滨水建筑镜头" width="100%" /></a><br>
+<b><a href="examples/film-studio/README.zh-CN.md">Film Studio · 影视短片工作室</a></b><br>
+用 EvoSprig 原生工作流编排多智能体团队，完成分镜、3D 白模预演和视觉审片。你可以批准成片或提出修改意见。
+</td>
 </tr>
 </table>
+
+[修复代码](examples/repository-agent/) · [生成办公文件](examples/office-deliverables/README.zh-CN.md) · [操纵机械臂](examples/rai-manipulation/) · [构造行业环境](examples/industry-environment-builder/)
+
+<details>
+<summary>展开完整应用索引</summary>
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
 | 把故事拍成带对白的动画 | **[Episode Studio](examples/episode-studio/)**：固定角色、镜头衔接和自动重做 |
+| 用 3D 白模预演短片并审核成片 | **[Film Studio（影视短片工作室）](examples/film-studio/README.zh-CN.md)** — 多智能体协作、视觉审片与人工审批 |
 | 修改代码并交付通过测试的补丁 | **[Super-agent (EvoSprig)](examples/repository-agent/)**：基于 [DeepSeek Super-agent](https://github.com/deepseek-ai/dsh-superagent-prototype) 的代码维护团队 |
 | 把故事拍成短片 | [VideoClaw (EvoSprig)](examples/video-studio/)：角色、分镜和成片（[VideoClaw 原项目](https://github.com/HITsz-TMG/VideoClaw)） |
 | 与智能体团队一起完成项目 | [CoworkOS (EvoSprig)](examples/cowork/)：任务分工、共享文档和后续跟进（[CoworkOS 原项目](https://github.com/RUC-NLPIR/CoworkOS)） |
@@ -82,7 +77,11 @@
 | 组织团队完成资料研究 | [研究团队](examples/research-team/)：并行调查、引用与人工审稿 |
 | 安排日常工作与创作 | [会议助手](examples/meeting-assistant/) · [书籍创作](examples/book-studio/) · [旅行规划](examples/travel-planner/) |
 
-还有 [SQL 分析](examples/data-analyst/)、[文档对话](examples/document-chat/)、[客服](examples/customer-support/)和[个人记忆](examples/personal-memory/)。所有案例均使用 EvoSprig 自身框架编排，打开[应用库](examples/README.md)即可修改成自己的智能体。
+还有 [SQL 分析](examples/data-analyst/)、[文档对话](examples/document-chat/)、[客服](examples/customer-support/)和[个人记忆](examples/personal-memory/)。
+
+</details>
+
+[浏览应用库](examples/README.md) · [十分钟搭建漫画工坊](docs/zh-CN/tutorials/comic-studio.md) · [行业环境指南](docs/industry-environments.md)
 
 ## 平台特色
 
@@ -124,7 +123,7 @@ evosprig serve --project examples/hello/agent.yaml \
 
 ## 看得见的自进化：从任务到更好的提示词与技能
 
-搭好智能体后，添加任务输入，选中可修改的 prompt／skill，选择算法并设置预算。平台自动生成候选、运行应用和评分；你可以同时查看资源改动与输出，再启用选定版本。节点面板支持技能组合、工具选择、项目共享记忆、Temperature、Top P 和输出上限。
+搭好智能体后，添加任务输入，选中可修改的提示词或技能，选择算法并设置预算。平台自动生成候选、运行应用和评分；你可以同时查看资源改动与输出，再启用选定版本。节点面板支持技能组合、工具选择、项目共享记忆、Temperature、Top P 和输出上限。
 
 <img src="examples/study-coach/assets/evolution.png" alt="学习教练：原始答复、自动修改的技能与进化后的答复" width="100%" />
 

@@ -31,37 +31,32 @@ Build agents with Python or a visual canvas, then improve their behavior automat
 
 [English narration](https://cdn.jsdelivr.net/gh/Toyhom/EvoSprig@ef7513c90ef7bb54892f6e8bbfd7bee2e830447d/docs/assets/evosprig-demo.mp4) · [中文配音](https://cdn.jsdelivr.net/gh/Toyhom/EvoSprig@ef7513c90ef7bb54892f6e8bbfd7bee2e830447d/docs/assets/evosprig-demo-zh.mp4)
 
-
 ## What will you build?
-
-### Episode Studio — a story, a cast, a film
-
-[![Episode Studio: an animated scene with dialogue](examples/episode-studio/assets/chapter-two.jpg)](examples/episode-studio/)
-
-A production team turns a novel or one sentence into an animated film. Agents choose the style, write the script, create the cast and voices, and direct and review each shot.
 
 <table>
 <tr>
-<td width="50%" valign="top"><a href="examples/video-studio/"><img src="examples/video-studio/assets/gallery.png" alt="VideoClaw (EvoSprig)" width="100%" /></a><br><b><a href="examples/video-studio/">VideoClaw (EvoSprig)</a></b><br>A story idea becomes a short film.<br><sub>Original: <a href="https://github.com/HITsz-TMG/VideoClaw">VideoClaw</a></sub></td>
-<td width="50%" valign="top"><a href="examples/cowork/"><img src="examples/cowork/assets/workspace.png" alt="CoworkOS (EvoSprig)" width="100%" /></a><br><b><a href="examples/cowork/">CoworkOS (EvoSprig)</a></b><br>A team that plans, writes and works with you.<br><sub>Original: <a href="https://github.com/RUC-NLPIR/CoworkOS">CoworkOS</a></sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/rai-manipulation/"><img src="examples/rai-manipulation/assets/sorting.webp" alt="RAI manipulation (EvoSprig)" width="100%" /></a><br><b><a href="examples/rai-manipulation/">RAI manipulation (EvoSprig)</a></b><br>See the scene. Move the objects. Check the result.<br><sub>Original: <a href="https://github.com/RobotecAI/rai">RAI</a></sub></td>
-<td width="50%" valign="top"><a href="examples/industry-environment-builder/"><img src="examples/industry-environment-builder/assets/overview.svg" alt="Industry environment builder" width="100%" /></a><br><b><a href="examples/industry-environment-builder/">Industry environment builder</a></b><br>Build a business world for your agent to learn in.<br><sub><a href="docs/industry-environments.md">Environment guide</a></sub></td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/comic-studio/"><img src="examples/comic-studio/assets/page.jpg" alt="Comic Studio: a complete four-panel story about a blue umbrella" width="100%" /></a><br><b><a href="examples/comic-studio/">Comic Studio</a></b><br>A story becomes a comic, with a shared cast and panel-by-panel review.<br><sub><a href="docs/tutorials/comic-studio.md">Build it in ten minutes</a></sub></td>
-<td width="50%" valign="top"><a href="examples/office-deliverables/"><img src="examples/office-deliverables/assets/result.png" alt="Office deliverables: the generated quarterly sales brief" width="100%" /></a><br><b><a href="examples/office-deliverables/">Office deliverables</a></b><br>One table becomes an editable spreadsheet, report and slide deck.</td>
-</tr>
-<tr>
-<td width="50%" valign="top"><a href="examples/circuit-lab/"><img src="examples/circuit-lab/assets/rc.svg" alt="Circuit Lab: the simulated RC filter response and measured cutoff" width="100%" /></a><br><b><a href="examples/circuit-lab/">Circuit Lab</a></b><br>Describe a circuit. Get a netlist, a simulation and measured results.</td>
-<td width="50%" valign="top"><a href="examples/trade-followup/"><img src="examples/trade-followup/assets/result.png" alt="Trade follow-up: a customer-specific draft and next steps" width="100%" /></a><br><b><a href="examples/trade-followup/">Trade follow-up</a></b><br>Turn customer conversations and product facts into a useful reply.</td>
+<td width="50%" valign="top">
+<a href="examples/episode-studio/"><img src="examples/episode-studio/assets/chapter-two.jpg" alt="An animated scene with dialogue from Episode Studio" width="100%" /></a><br>
+<b><a href="examples/episode-studio/">Episode Studio</a></b><br>
+Turn a chapter into an animated episode. Agents write the script, cast voices and check each shot for continuity, requesting retakes when needed.
+</td>
+<td width="50%" valign="top">
+<a href="examples/film-studio/"><img src="examples/film-studio/assets/poster.png" alt="A waterfront scene approved in Film Studio" width="100%" /></a><br>
+<b><a href="examples/film-studio/">Film Studio</a></b><br>
+A multi-agent crew built entirely in EvoSprig turns a brief into a storyboard, previews scenes in 3D and reviews the shots. You approve the cut or request changes.
+</td>
 </tr>
 </table>
+
+[Repair code](examples/repository-agent/) · [Create office files](examples/office-deliverables/) · [Control a robot arm](examples/rai-manipulation/) · [Build a business sandbox](examples/industry-environment-builder/)
+
+<details>
+<summary>Browse the full application index</summary>
 
 | Build an agent that… | Start here |
 | --- | --- |
 | Directs an animated story with dialogue | **[Episode Studio](examples/episode-studio/)** — a shared cast, connected shots and automatic retakes |
+| Previews a short film in 3D before rendering | **[Film Studio](examples/film-studio/)** — multi-agent storyboarding, visual review and human approval |
 | Repairs code and returns a tested patch | **[Super-agent (EvoSprig)](examples/repository-agent/)** — a repository team based on [DeepSeek's Super-agent](https://github.com/deepseek-ai/dsh-superagent-prototype) |
 | Turns a story into a film | **[VideoClaw (EvoSprig)](examples/video-studio/)** — characters, scenes and a finished cut ([original VideoClaw](https://github.com/HITsz-TMG/VideoClaw)) |
 | Works with you on a project | **[CoworkOS (EvoSprig)](examples/cowork/)** — specialist teams and shared documents ([original CoworkOS](https://github.com/RUC-NLPIR/CoworkOS)) |
@@ -82,7 +77,11 @@ A production team turns a novel or one sentence into an animated film. Agents ch
 | Researches a question with a team | **[Research team](examples/research-team/)** — parallel investigation, sources and editorial approval |
 | Organizes the rest of your work | **[Meetings](examples/meeting-assistant/)** · **[Books](examples/book-studio/)** · **[Travel](examples/travel-planner/)** |
 
-Also explore **[SQL analysis](examples/data-analyst/)**, **[document chat](examples/document-chat/)**, **[customer support](examples/customer-support/)** and **[personal memory](examples/personal-memory/)**. Open the **[gallery](examples/README.md)** for setup, workflow canvases and application outputs.
+Also explore **[SQL analysis](examples/data-analyst/)**, **[document chat](examples/document-chat/)**, **[customer support](examples/customer-support/)** and **[personal memory](examples/personal-memory/)**.
+
+</details>
+
+[Explore the gallery](examples/README.md) · [Build Comic Studio in ten minutes](docs/tutorials/comic-studio.md) · [Industry environment guide](docs/industry-environments.md)
 
 ## Why EvoSprig?
 

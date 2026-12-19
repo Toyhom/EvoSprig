@@ -1,12 +1,130 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Episode Studio · EvoSprig</title>
-<link rel="stylesheet" href="style.css">
-<body><header><a class="brand" href="/episode/">◒ <strong>Episode Studio</strong></a><nav><a href="/" data-en="Open canvas" data-zh="打开画布">Open canvas</a><button id="language">中文</button></nav></header>
-<main><section class="intro"><span class="eyebrow" data-en="YOUR STORY. A WHOLE PRODUCTION TEAM." data-zh="一个想法，一支制作团队。">YOUR STORY. A WHOLE PRODUCTION TEAM.</span><h1 data-en="What story shall we tell?" data-zh="今天，想讲一个什么故事？">What story shall we tell?</h1><p data-en="Bring an idea or a chapter. Your team develops the script, casts the voices, directs each shot and assembles the film." data-zh="放进一个想法，或一章小说。让制作团队完成剧本、配音选角、分镜、拍摄和剪辑。">Bring an idea or a chapter. Your team develops the script, casts the voices, directs each shot and assembles the film.</p></section>
-<div class="workspace"><section class="request"><label for="story" data-en="The starting point" data-zh="故事从这里开始">The starting point</label><textarea id="story" placeholder="A lighthouse keeper discovers that the stars have been sending letters to the sea…"></textarea>
-<div class="examples"><button data-idea="A repair robot discovers a forgotten greenhouse. With its pump broken, it gathers rain in its own shell to save one last seed.">🌱 <span data-en="The last seed" data-zh="最后一颗种子">The last seed</span></button><button data-idea="An apprentice mapmaker finds a town that moves a little every night. She follows its footsteps to find out where it wants to go.">🗺 <span data-en="A wandering town" data-zh="会散步的小镇">A wandering town</span></button></div>
-<details><summary data-en="Have something specific in mind?" data-zh="有想指定的细节？">Have something specific in mind?</summary><div class="options"><label><span data-en="Visual direction" data-zh="视觉风格">Visual direction</span><input id="style" placeholder="Let the director choose"></label><label><span data-en="Language" data-zh="对白语言">Language</span><input id="spoken" placeholder="Auto"></label><label><span data-en="Length, seconds" data-zh="时长，秒">Length, seconds</span><input id="seconds" type="number" min="12" max="300" placeholder="Auto"></label></div></details>
-<div class="actions"><span data-en="Script → Cast → Shots → Film" data-zh="剧本 → 角色 → 镜头 → 成片">Script → Cast → Shots → Film</span><button id="create" class="primary" data-en="Make this film ↗" data-zh="开始制作 ↗">Make this film ↗</button></div><p id="error" role="alert"></p></section>
-<section class="production"><label class="production-history" for="history"><span data-en="Your productions" data-zh="制作记录">Your productions</span><select id="history"><option value="" data-en="Choose a production" data-zh="选择一项制作">Choose a production</option></select></label><div class="production-heading"><h2 data-en="Production room" data-zh="制作现场">Production room</h2><span id="state" data-en="Ready when you are" data-zh="等待开拍">Ready when you are</span></div><div id="empty" hidden><span>▶</span><p data-en="Your film takes shape here." data-zh="你的故事将在这里成为影片。">Your film takes shape here.</p></div><video id="film" controls playsinline preload="none" poster="/episode-gallery/chapter-one.jpg" src="/episode-gallery/chapter-one.mp4"></video><p id="sample-label" data-en="Vera’s Melancholy · Volume I · 126.6 seconds" data-zh="少女薇拉的忧郁 · 第一卷 · 126.6 秒">Vera’s Melancholy · Volume I · 126.6 seconds</p><div id="progress" aria-live="polite"></div><div id="review" hidden><div id="review-items"></div><p data-en="The team has finished its automatic retakes. Choose a result to continue, or open the canvas to adjust it." data-zh="自动重拍已完成。确认结果后继续，或在画布中调整。">The team has finished its automatic retakes. Choose a result to continue, or open the canvas to adjust it.</p><a href="/" data-en="Review on canvas ↗" data-zh="去画布查看 ↗">Review on canvas ↗</a></div><button id="cancel" hidden data-en="Stop production" data-zh="停止制作">Stop production</button></section></div>
-<section id="production-assets" hidden><div class="assets-heading"><h2 data-en="The film, as it takes shape" data-zh="故事正在成形">The film, as it takes shape</h2><span id="preview-state"></span></div><div id="storyboard"></div><div id="cast-assets" class="asset-grid"></div><div id="shot-assets" class="asset-grid shots"></div></section>
-<footer><span>Built with <a href="https://github.com/Toyhom/EvoSprig">EvoSprig</a></span><details><summary data-en="Connection" data-zh="连接设置">Connection</summary><label>API token <input id="token" type="password" autocomplete="off"></label><p data-en="Kept in this tab only." data-zh="仅用于当前页面。">Kept in this tab only.</p></details></footer></main><script src="production.js"></script><script src="app.js"></script></body></html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Episode Studio · EvoSprig</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <script>
+    // Apply the canvas preference before the first paint.
+    try {
+      if (localStorage.getItem('evosprig.theme') === 'dark') document.documentElement.dataset.theme = 'dark';
+    } catch { /* Keep the default when storage is unavailable. */ }
+  </script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="topbar">
+      <a class="brand" href="/episode/">
+        <svg class="brand-logo-svg" width="30" height="30" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+          <path d="M36.71 46.73 C33.03 49.82 29.37 52.92 26.22 56.58 C24.50 58.58 22.86 60.69 21.51 62.95 C17.58 69.49 16.69 77.12 26.38 77.96 C36.21 78.82 54.32 71.29 57.26 60.88 C57.98 58.32 57.05 56.54 56.61 54.12 C57.20 54.61 58.06 54.63 58.74 54.98 C60.62 55.96 62.31 57.54 63.20 59.48 C65.92 65.43 62.34 72.25 58.49 76.76 C50.07 86.67 33.31 93.91 20.39 91.20 C3.85 87.73 1.24 70.71 10.59 58.43 C15.58 51.87 23.39 47.29 31.67 46.67 C33.34 46.54 35.03 46.86 36.71 46.73 Z" fill="var(--ink)"/>
+          <path d="M95.14 8.48 C93.20 13.21 91.23 17.71 87.71 21.53 C80.98 28.83 70.58 30.78 61.97 35.02 C52.61 39.63 44.11 45.40 36.28 52.13 C39.99 42.56 45.01 29.64 52.04 22.11 C62.33 11.07 80.97 9.03 95.14 8.48 Z" fill="var(--brand-leaf-primary)"/>
+          <path d="M86.90 32.94 C85.18 36.83 83.51 40.49 80.32 43.42 C74.26 48.99 62.39 49.53 54.54 51.77 C46.17 54.16 38.51 57.74 31.16 62.37 C42.06 51.75 56.91 40.59 71.50 35.88 C76.55 34.25 81.64 33.49 86.90 32.94 Z" fill="var(--brand-leaf-secondary)"/>
+        </svg>
+        <strong>Episode Studio</strong>
+      </a>
+      <nav>
+        <a href="/">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3z M3 9h18 M9 9v12"/></svg>
+          <span data-en="Open canvas" data-zh="打开画布">Open canvas</span>
+        </a>
+        <button id="language">中文</button>
+        <button id="theme" class="theme-toggle" aria-label="Toggle theme" title="Toggle theme">
+          <svg class="icon moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.8 13.8A9 9 0 1 1 10.2 3.2a7 7 0 0 0 10.6 10.6Z"/></svg>
+          <svg class="icon sun" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.93 4.93l1.41 1.41 M17.66 17.66l1.41 1.41 M4.93 19.07l1.41-1.41 M17.66 6.34l1.41-1.41"/></svg>
+        </button>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="intro">
+      <span class="eyebrow" data-en="YOUR STORY. A WHOLE PRODUCTION TEAM." data-zh="一个想法，一支制作团队。">YOUR STORY. A WHOLE PRODUCTION TEAM.</span>
+      <h1 data-en="What story shall we tell?" data-zh="今天，想讲一个什么故事？">What story shall we tell?</h1>
+      <p data-en="Bring an idea or a chapter. Your team develops the script, casts the voices, directs each shot and assembles the film." data-zh="放进一个想法，或一章小说。让制作团队完成剧本、配音选角、分镜、拍摄和剪辑。">Bring an idea or a chapter. Your team develops the script, casts the voices, directs each shot and assembles the film.</p>
+    </section>
+
+    <div class="workspace">
+      <section class="request">
+        <label for="story">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-9 M17.5 3.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>
+          <span data-en="The starting point" data-zh="故事从这里开始">The starting point</span>
+        </label>
+        <textarea id="story" placeholder="A lighthouse keeper discovers that the stars have been sending letters to the sea…"></textarea>
+        <div class="examples">
+          <button data-idea="A repair robot discovers a forgotten greenhouse. With its pump broken, it gathers rain in its own shell to save one last seed.">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21h14 M12 21v-4C12 10 3 14 3 6c6 0 9 3 9 9 M12 17c0-6 9-2 9-14-6 0-9 4-9 10"/></svg>
+            <span data-en="The last seed" data-zh="最后一颗种子">The last seed</span>
+          </button>
+          <button data-idea="An apprentice mapmaker finds a town that moves a little every night. She follows its footsteps to find out where it wants to go.">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 9 3l6 2.5L21 3v15.5L15 21l-6-2.5L3 21Z M9 3v15.5 M15 5.5V21"/></svg>
+            <span data-en="A wandering town" data-zh="会散步的小镇">A wandering town</span>
+          </button>
+        </div>
+        <details>
+          <summary data-en="Have something specific in mind?" data-zh="有想指定的细节？">Have something specific in mind?</summary>
+          <div class="options">
+            <label><span data-en="Visual direction" data-zh="视觉风格">Visual direction</span><input id="style" placeholder="Let the director choose"></label>
+            <label><span data-en="Language" data-zh="对白语言">Language</span><input id="spoken" placeholder="Auto"></label>
+            <label><span data-en="Length, seconds" data-zh="时长，秒">Length, seconds</span><input id="seconds" type="number" min="12" max="300" placeholder="Auto"></label>
+          </div>
+        </details>
+        <div class="actions">
+          <span data-en="Script → Cast → Shots → Film" data-zh="剧本 → 角色 → 镜头 → 成片">Script → Cast → Shots → Film</span>
+          <button id="create" class="primary" data-en="Make this film ↗" data-zh="开始制作 ↗">Make this film ↗</button>
+        </div>
+        <p id="error" role="alert"></p>
+      </section>
+
+      <section class="production">
+        <div class="production-heading">
+          <h2>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z M3 10 2 5l18-3 1 5Z M7 4.2l3.8 4.5 M13.5 3.1l3.8 4.5"/></svg>
+            <span data-en="Production room" data-zh="制作现场">Production room</span>
+          </h2>
+          <span id="state" data-en="Ready when you are" data-zh="等待开拍">Ready when you are</span>
+        </div>
+        <div id="empty" hidden>
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l13-8Z"/></svg>
+          <p data-en="Your film takes shape here." data-zh="你的故事将在这里成为影片。">Your film takes shape here.</p>
+        </div>
+        <video id="film" controls playsinline preload="none" poster="/episode-gallery/chapter-one.jpg" src="/episode-gallery/chapter-one.mp4"></video>
+        <p id="sample-label" data-en="Vera’s Melancholy · Volume I · 126.6 seconds" data-zh="少女薇拉的忧郁 · 第一卷 · 126.6 秒">Vera’s Melancholy · Volume I · 126.6 seconds</p>
+        <div id="progress" aria-live="polite"></div>
+        <div id="review" hidden>
+          <div id="review-items"></div>
+          <p data-en="The team has finished its automatic retakes. Choose a result to continue, or open the canvas to adjust it." data-zh="自动重拍已完成。确认结果后继续，或在画布中调整。">The team has finished its automatic retakes. Choose a result to continue, or open the canvas to adjust it.</p>
+          <a href="/" data-en="Review on canvas ↗" data-zh="去画布查看 ↗">Review on canvas ↗</a>
+        </div>
+        <button id="cancel" hidden data-en="Stop production" data-zh="停止制作">Stop production</button>
+        <label class="production-history" for="history">
+          <span data-en="Your productions" data-zh="制作记录">Your productions</span>
+          <select id="history">
+            <option value="" data-en="Choose a production" data-zh="选择一项制作">Choose a production</option>
+          </select>
+        </label>
+      </section>
+    </div>
+
+    <section id="production-assets" hidden>
+      <div class="assets-heading">
+        <h2 data-en="The film, as it takes shape" data-zh="故事正在成形">The film, as it takes shape</h2>
+        <span id="preview-state"></span>
+      </div>
+      <div id="storyboard"></div>
+      <div id="cast-assets" class="asset-grid"></div>
+      <div id="shot-assets" class="asset-grid shots"></div>
+    </section>
+    <footer>
+      <span>Built with <a href="https://github.com/Toyhom/EvoSprig">EvoSprig</a></span>
+      <details>
+        <summary data-en="Connection" data-zh="连接设置">Connection</summary>
+        <label>API token <input id="token" type="password" autocomplete="off"></label>
+        <p data-en="Kept in this tab only." data-zh="仅用于当前页面。">Kept in this tab only.</p>
+      </details>
+    </footer>
+  </main>
+  <script src="production.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
