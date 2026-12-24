@@ -308,32 +308,40 @@ def ensure_demo_assets(target_dir: Path | None = None) -> dict[str, Path]:
     poster = dest / "poster.png"
     film = dest / "final-cut.mp4"
 
-    render_blockout_previs(
-        previs,
-        title="MAIN TOWER · 3D WHITE-BOX BLOCKOUT",
-        caption="Modeler clay staging · 7-bay tower · 12m camera clearance",
-    )
-    render_keyframe(
-        take1,
-        take=1,
-        title="MAIN TOWER · WATERFRONT CAMPUS",
-        caption="Draft render · width +8% · missing bridge reflection",
-        revised=False,
-    )
-    render_keyframe(
-        take2,
-        take=2,
-        title="MAIN TOWER · WATERFRONT CAMPUS",
-        caption="Calibrated ratio · planar reflections · safe-zone HUD",
-        revised=True,
-    )
-    shutil.copy2(take2, poster)
+    paths = {"previs": previs, "take1": take1, "take2": take2, "poster": poster, "film": film}
+    if all(p.is_file() and p.stat().st_size > 0 for p in paths.values()):
+        return paths
 
-    if not film.exists():
+    if not (previs.is_file() and previs.stat().st_size > 0):
+        render_blockout_previs(
+            previs,
+            title="MAIN TOWER · 3D WHITE-BOX BLOCKOUT",
+            caption="Modeler clay staging · 7-bay tower · 12m camera clearance",
+        )
+    if not (take1.is_file() and take1.stat().st_size > 0):
+        render_keyframe(
+            take1,
+            take=1,
+            title="MAIN TOWER · WATERFRONT CAMPUS",
+            caption="Draft render · width +8% · missing bridge reflection",
+            revised=False,
+        )
+    if not (take2.is_file() and take2.stat().st_size > 0):
+        render_keyframe(
+            take2,
+            take=2,
+            title="MAIN TOWER · WATERFRONT CAMPUS",
+            caption="Calibrated ratio · planar reflections · safe-zone HUD",
+            revised=True,
+        )
+    if not (poster.is_file() and poster.stat().st_size > 0):
+        shutil.copy2(take2, poster)
+
+    if not (film.is_file() and film.stat().st_size > 0):
         fallback = Path(__file__).resolve().parents[1] / "video-studio" / "assets" / "evosprig.mp4"
         if fallback.exists():
             shutil.copy2(fallback, film)
-    return {"previs": previs, "take1": take1, "take2": take2, "poster": poster, "film": film}
+    return paths
 
 
 if __name__ == "__main__":

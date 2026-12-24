@@ -18,6 +18,7 @@ Start with a working application pattern, connect your model and tools, then mak
 | I want an agent that… | Application | What you can customize |
 | --- | --- | --- |
 | Directs an animated story with dialogue | [Episode Studio](episode-studio/) | Cast, voices, shot continuity, render controls and automatic retakes |
+| Previews and revises a short film in 3D | [Film Studio](film-studio/) | Storyboard, 3D blockout, visual review criteria and human approval |
 | Repairs a repository and checks the patch | [Super-agent (EvoSprig)](repository-agent/) | Team roles, editable files, executable checks and review |
 | Turns a story into a short film | [VideoClaw (EvoSprig)](video-studio/) | Characters, scenes, prompts and editing |
 | Works with a team on shared documents | [CoworkOS (EvoSprig)](cowork/) | Specialist roles, project tools and follow-ups |
@@ -76,6 +77,8 @@ python examples/quickstart.py book-studio run
 ```
 
 `setup` creates an editable profile and input under `.evosprig/examples/<name>` and loads the example's data. `run` and `studio` call EvoSprig's native CLI. `pack --out application.zip` exports the same application for standalone use or import into another Studio. To configure another model at setup, add `--base-url https://your-provider.example/v1 --model your-model --key-env MODEL_API_KEY`; otherwise edit the generated deployment file. Use `--workspace` on every command to select another state directory.
+
+[Film Studio](film-studio/) is a multi-agent workflow built entirely in EvoSprig. Replay two takes offline to see how review feedback changes the second cut.
 
 [Episode Studio](episode-studio/) has its own model installer. [Industry assistant](industry-assistant/) runs inside business evaluation sessions. [Hello](hello/) is a small first workflow; [Motion graphics](motion-graphics/) uses a CPU renderer.
 

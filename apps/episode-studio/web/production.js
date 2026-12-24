@@ -74,12 +74,14 @@ class ProductionPreview {
       ? this.say('Shot ', '镜头 ') + (Number(shot[1]) + 1) : this.say('Reference ', '参考 ') + ((Number(/item-(\d+)/.exec(path)?.[1]) || 0) + 1);
     const tag = asset.media_type.startsWith('video/') ? 'video' : asset.media_type.startsWith('audio/') ? 'audio' : 'img';
     const media = element(tag);
+    media.className = 'asset-preview';
     if (tag === 'img') { media.alt = caption; media.loading = 'lazy'; }
     else { media.controls = true; media.preload = 'none'; if (tag === 'video') media.playsInline = true; }
     if (take && output.frame) media.poster = await this.media(output.frame, generation) || '';
     // Authenticated video/audio loads on demand, avoiding a whole-film fetch on every preview.
     if (this.token() && tag !== 'img') {
       const button = element('button', this.say('Load preview', '载入预览'));
+      button.className = 'load-preview';
       button.onclick = async () => { button.disabled = true; try {
         const url = await this.media(asset, generation); if (!url || generation !== this.generation) return;
         media.src = url; button.remove();

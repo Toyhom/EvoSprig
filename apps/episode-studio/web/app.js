@@ -1,10 +1,61 @@
 const $=id=>document.getElementById(id);
-let lang=localStorage.getItem('episode-language')||'en',runId=null,timer=null,after=0,starting=false,hasRun=false,activeStatus=null,steps=new Map();
+let lang = 'en';
+try {
+  if (localStorage.getItem('episode-language') === 'zh') lang = 'zh';
+} catch { /* Local preferences are optional. */ }
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* Keep the current page usable. */ }
+}
+
+const root = document.documentElement;
+$('theme').onclick = () => {
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  savePreference('evosprig.theme', root.dataset.theme);
+};
+
+let runId=null,timer=null,after=0,starting=false,hasRun=false,activeStatus=null,steps=new Map();
 const say=(en,zh)=>lang==='zh'?zh:en;
-const statusNames={queued:['In queue','等待制作'],running:['Making your film','制作中'],waiting_external:['Making your film','制作中'],waiting_input:['Needs your review','等待审核'],succeeded:['Film ready','制作完成'],failed:['Production stopped','制作中断'],canceled:['Canceled','已取消']};
-const statusLabel=status=>statusNames[status]?.[lang==='zh'?1:0]||status;
-function translate(){document.documentElement.lang=lang==='zh'?'zh-CN':'en';document.querySelectorAll('[data-en]').forEach(el=>el.textContent=el.dataset[lang]);$('language').textContent=lang==='zh'?'English':'中文';$('story').placeholder=say('A lighthouse keeper discovers that the stars have been sending letters to the sea…','灯塔守夜人发现，星星一直在给大海写信……');if(activeStatus)$('state').textContent=statusLabel(activeStatus);}
-$('language').onclick=()=>{lang=lang==='en'?'zh':'en';localStorage.setItem('episode-language',lang);translate();progress([]);refreshHistory();};translate();
+const statusNames = {
+  ready: ['Ready when you are', '等待开拍'],
+  preparing: ['Preparing local services…', '正在准备本地服务……'],
+  offline: ['Connect your local services', '连接本地服务'],
+  queued: ['In queue', '等待制作'],
+  running: ['Making your film', '制作中'],
+  waiting_external: ['Making your film', '制作中'],
+  waiting_input: ['Needs your review', '等待审核'],
+  succeeded: ['Film ready', '制作完成'],
+  failed: ['Production stopped', '制作中断'],
+  canceled: ['Canceled', '已取消'],
+};
+const statusLabel = status => statusNames[status]?.[lang === 'zh' ? 1 : 0] || status;
+
+function showStatus(status) {
+  activeStatus = status;
+  $('state').dataset.status = status;
+  $('state').textContent = statusLabel(status);
+}
+
+function translate() {
+  root.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.querySelectorAll('[data-en]').forEach(el => el.textContent = el.dataset[lang]);
+  $('language').textContent = say('中文', 'English');
+  $('theme').title = say('Toggle theme', '切换深浅色主题');
+  $('theme').setAttribute('aria-label', $('theme').title);
+  $('story').placeholder = say('A lighthouse keeper discovers that the stars have been sending letters to the sea…', '灯塔守夜人发现，星星一直在给大海写信……');
+  $('style').placeholder = say('Let the director choose', '由导演决定');
+  $('spoken').placeholder = $('seconds').placeholder = say('Auto', '自动');
+  if (activeStatus) $('state').textContent = statusLabel(activeStatus);
+}
+
+$('language').onclick = () => {
+  lang = lang === 'en' ? 'zh' : 'en';
+  savePreference('episode-language', lang);
+  translate();
+  progress([]);
+  refreshHistory();
+};
+translate();
 document.querySelectorAll('[data-idea]').forEach(button=>button.onclick=()=>{$('story').value=button.dataset.idea;$('story').focus();});
 async function api(path,init={}){const response=await fetch('/api'+path,{...init,headers:{'Content-Type':'application/json',...($('token').value?{Authorization:'Bearer '+$('token').value}:{})}});const data=await response.json();if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:JSON.stringify(data.detail));return data;}
 const previews=new ProductionPreview(api,()=>$('token').value,say);
@@ -20,7 +71,8 @@ async function showReviews(run,current){
     const card=document.createElement('div'),caption=document.createElement('p'),button=document.createElement('button');
     caption.textContent=item.input.feedback||say('Review this result before continuing.','确认这个结果后继续制作。');
     const media=document.createElement(take?'video':'img');
-    media.style.width='100%';
+    media.className='review-media';
+    button.className='primary';
     if(take){media.controls=true;media.playsInline=true;media.preload='metadata';}
     else media.alt=say('Reference to review','待审核的参考图');
     button.textContent=say('Use this result and continue','采用这个结果，继续制作');
@@ -48,7 +100,7 @@ async function poll(){
     progress(run.events);
     await previews.update(current,run.events,run.output?.plan||run.input?.upstream?.script_editor);
     if(runId!==current)return;
-    activeStatus=run.status;$('state').textContent=statusLabel(run.status);
+    showStatus(run.status);
     $('review').hidden=run.status!=='waiting_input';
     await showReviews(run,current);
     if(runId!==current)return;
@@ -73,7 +125,22 @@ $('cancel').onclick=async()=>{if(!runId)return;try{await api('/runs/'+runId+'/ca
 if(sessionStorage.getItem('episode-run')){runId=sessionStorage.getItem('episode-run');hasRun=true;$('create').disabled=true;$('cancel').hidden=false;poll();}
 window.addEventListener('beforeunload',()=>clearTimeout(timer));
 
-async function readiness(){if(runId||starting){setTimeout(readiness,5000);return;}try{const status=await api('/episode/services');if(runId||starting)return;$('create').disabled=!status.ready;if(!hasRun)$('state').textContent=status.ready?say('Ready when you are','等待开拍'):say('Preparing local services…','正在准备本地服务……');}catch(e){if(!runId&&!starting){$('create').disabled=true;if(!hasRun)$('state').textContent=say('Connect your local services','连接本地服务');}}finally{setTimeout(readiness,5000);}}readiness();
+async function readiness() {
+  if (runId || starting) { setTimeout(readiness, 5000); return; }
+  let status;
+  try {
+    const services = await api('/episode/services');
+    status = services.ready ? 'ready' : 'preparing';
+  } catch {
+    status = 'offline';
+  }
+  if (!runId && !starting) {
+    $('create').disabled = status !== 'ready';
+    if (!hasRun) showStatus(status);
+  }
+  setTimeout(readiness, 5000);
+}
+readiness();
 
 async function refreshHistory(){
   try{
