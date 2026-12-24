@@ -188,6 +188,7 @@ def test_film_studio_contains_no_forbidden_terms():
     for path in EXAMPLE.rglob("*"):
         if (
             not path.is_file()
+            or path.name == ".DS_Store"
             or path.suffix.lower() in {".png", ".mp4", ".pyc"}
             or "__pycache__" in path.parts
         ):
@@ -195,3 +196,21 @@ def test_film_studio_contains_no_forbidden_terms():
         text = path.read_text(encoding="utf-8")
         match = forbidden.search(text)
         assert match is None, f"Unexpected forbidden term {match.group(0)!r} in {path}"
+
+
+def test_ensure_demo_assets_preserves_existing_files(tmp_path):
+    seed_demo = _load_seed_module()
+    sentinels = {
+        "previs-blockout.png": b"custom-previs-bytes",
+        "take1-frame.png": b"custom-take1-bytes",
+        "take2-frame.png": b"custom-take2-bytes",
+        "poster.png": b"custom-poster-bytes",
+        "final-cut.mp4": b"custom-film-bytes",
+    }
+    for name, payload in sentinels.items():
+        (tmp_path / name).write_bytes(payload)
+
+    paths = seed_demo.ensure_demo_assets(tmp_path)
+    assert set(paths.keys()) == {"previs", "take1", "take2", "poster", "film"}
+    for name, payload in sentinels.items():
+        assert (tmp_path / name).read_bytes() == payload

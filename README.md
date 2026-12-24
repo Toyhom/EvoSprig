@@ -46,9 +46,21 @@ Turn a chapter into an animated episode. Agents write the script, cast voices an
 A multi-agent crew built entirely in EvoSprig turns a brief into a storyboard, previews scenes in 3D and reviews the shots. You approve the cut or request changes.
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<a href="examples/rai-manipulation/"><img src="examples/rai-manipulation/assets/sorting.webp" alt="RAI manipulation (EvoSprig)" width="100%" /></a><br>
+<b><a href="examples/rai-manipulation/">RAI manipulation (EvoSprig)</a></b><br>
+See the scene. Move the objects. Check the result.<br>
+<sub>Original: <a href="https://github.com/RobotecAI/rai">RAI</a></sub>
+</td>
+<td width="50%" valign="top">
+<a href="examples/cowork/"><img src="examples/cowork/assets/workspace.png" alt="CoworkOS (EvoSprig)" width="100%" /></a><br>
+<b><a href="examples/cowork/">CoworkOS (EvoSprig)</a></b><br>
+A team that plans, writes and works with you.<br>
+<sub>Original: <a href="https://github.com/RUC-NLPIR/CoworkOS">CoworkOS</a></sub>
+</td>
+</tr>
 </table>
-
-[Repair code](examples/repository-agent/) · [Create office files](examples/office-deliverables/) · [Control a robot arm](examples/rai-manipulation/) · [Build a business sandbox](examples/industry-environment-builder/)
 
 <details>
 <summary>Browse the full application index</summary>

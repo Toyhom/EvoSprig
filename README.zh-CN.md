@@ -36,26 +36,38 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="examples/episode-studio/"><img src="examples/episode-studio/assets/chapter-two.jpg" alt="Episode Studio 制作的带对白动画" width="100%" /></a><br>
+<a href="examples/episode-studio/README.zh-CN.md"><img src="examples/episode-studio/assets/chapter-two.jpg" alt="Episode Studio 制作的带对白动画" width="100%" /></a><br>
 <b><a href="examples/episode-studio/README.zh-CN.md">Episode Studio · 动画剧集工作室</a></b><br>
 把一章小说拍成动画。智能体团队编写剧本、设计角色和配音，逐镜检查画面衔接并自动重拍。
 </td>
 <td width="50%" valign="top">
-<a href="examples/film-studio/"><img src="examples/film-studio/assets/poster.png" alt="Film Studio 审核通过的滨水建筑镜头" width="100%" /></a><br>
+<a href="examples/film-studio/README.zh-CN.md"><img src="examples/film-studio/assets/poster.png" alt="Film Studio 审核通过的滨水建筑镜头" width="100%" /></a><br>
 <b><a href="examples/film-studio/README.zh-CN.md">Film Studio · 影视短片工作室</a></b><br>
 用 EvoSprig 原生工作流编排多智能体团队，完成分镜、3D 白模预演和视觉审片。你可以批准成片或提出修改意见。
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+<a href="examples/rai-manipulation/"><img src="examples/rai-manipulation/assets/sorting.webp" alt="RAI manipulation (EvoSprig)" width="100%" /></a><br>
+<b><a href="examples/rai-manipulation/">RAI manipulation (EvoSprig)</a></b><br>
+看见场景，操纵机械臂，检查结果。<br>
+<sub>原项目：<a href="https://github.com/RobotecAI/rai">RAI</a></sub>
+</td>
+<td width="50%" valign="top">
+<a href="examples/cowork/"><img src="examples/cowork/assets/workspace.png" alt="CoworkOS (EvoSprig)" width="100%" /></a><br>
+<b><a href="examples/cowork/">CoworkOS (EvoSprig)</a></b><br>
+与专家团队一起完成项目。<br>
+<sub>原项目：<a href="https://github.com/RUC-NLPIR/CoworkOS">CoworkOS</a></sub>
+</td>
+</tr>
 </table>
-
-[修复代码](examples/repository-agent/) · [生成办公文件](examples/office-deliverables/README.zh-CN.md) · [操纵机械臂](examples/rai-manipulation/) · [构造行业环境](examples/industry-environment-builder/)
 
 <details>
 <summary>展开完整应用索引</summary>
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 把故事拍成带对白的动画 | **[Episode Studio](examples/episode-studio/)**：固定角色、镜头衔接和自动重做 |
+| 把故事拍成带对白的动画 | **[Episode Studio](examples/episode-studio/README.zh-CN.md)**：固定角色、镜头衔接和自动重做 |
 | 用 3D 白模预演短片并审核成片 | **[Film Studio（影视短片工作室）](examples/film-studio/README.zh-CN.md)** — 多智能体协作、视觉审片与人工审批 |
 | 修改代码并交付通过测试的补丁 | **[Super-agent (EvoSprig)](examples/repository-agent/)**：基于 [DeepSeek Super-agent](https://github.com/deepseek-ai/dsh-superagent-prototype) 的代码维护团队 |
 | 把故事拍成短片 | [VideoClaw (EvoSprig)](examples/video-studio/)：角色、分镜和成片（[VideoClaw 原项目](https://github.com/HITsz-TMG/VideoClaw)） |
